@@ -17,8 +17,9 @@ model calls.
 
 ## Status
 
-Design stage. Nothing is built yet. The design, and every decision behind it,
-is in [ADR 0001](docs/adr/0001-falsifiable.md).
+Design stage. Nothing is built yet. The decisions are in
+[ADR 0001](docs/adr/0001-falsifiable.md), and the detailed rules behind them
+in [docs/design](docs/design/).
 
 ## Why the name
 
