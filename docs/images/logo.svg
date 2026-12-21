@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="falsifiable-logo-title">
+  <title id="falsifiable-logo-title">falsifiable: red before the change, green after it</title>
+  <defs>
+    <linearGradient id="fl-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#18211b"/>
+      <stop offset="1" stop-color="#0a0c0b"/>
+    </linearGradient>
+    <linearGradient id="fl-edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".22"/>
+      <stop offset=".5" stop-color="#ffffff" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#b6ff4a" stop-opacity=".18"/>
+    </linearGradient>
+    <linearGradient id="fl-change" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff7a6b" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#f2f5ec" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#b6ff4a" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="fl-halo" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#b6ff4a" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#b6ff4a" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="fl-glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="7" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- glass tile -->
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#fl-tile)"/>
+  <rect x="8.5" y="8.5" width="495" height="495" rx="111.5" fill="none" stroke="url(#fl-edge)" stroke-width="3"/>
+  <path d="M96 64 Q256 30 416 64" fill="none" stroke="#ffffff" stroke-opacity=".06" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- before the change: red ring with a cross -->
+  <circle cx="158" cy="256" r="66" fill="#0d110f" stroke="#ff7a6b" stroke-width="14"/>
+  <path d="M134 232 L182 280 M182 232 L134 280" stroke="#ff7a6b" stroke-width="14" stroke-linecap="round"/>
+
+  <!-- the change -->
+  <rect x="253" y="104" width="6" height="304" rx="3" fill="url(#fl-change)"/>
+
+  <!-- after the change: phosphor check, lit -->
+  <circle cx="354" cy="256" r="112" fill="url(#fl-halo)"/>
+  <circle cx="354" cy="256" r="66" fill="#b6ff4a" filter="url(#fl-glow)"/>
+  <path d="M324 258 L346 280 L388 234" fill="none" stroke="#0a0c0b" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

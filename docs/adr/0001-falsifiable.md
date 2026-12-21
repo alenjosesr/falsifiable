@@ -362,6 +362,15 @@ falsifiable/
 - Also published to PyPI as `falsifiable`, so `uvx falsifiable check` works in
   CI without a plugin.
 
+**Amended for 0.1 (2026-12-21).** The first release ships one host, so the
+repository root is the Claude Code plugin (`.claude-plugin/`, `hooks/`,
+`commands/`, `skills/`, `bin/falsifiable`) and the engine stays in
+`src/falsifiable/`, with no per-host copies to keep identical. Runners are
+one module (`pytest_runner.py`) until Vitest and Jest arrive in 0.2. The
+`plugins/<host>/` layout above, and the identical-copy test, apply once a
+second host needs its own folder. Until 0.1 is on PyPI, CI uses
+`uvx --from git+https://github.com/alenjosesr/falsifiable falsifiable check`.
+
 ## 13. Proving it is worth building
 
 Before any adapter is built, phase 1 runs the engine and CLI on real,
@@ -382,6 +391,13 @@ Every rule that decides the number errs toward a lower rate, the safe
 direction. The same number, with the dataset, labels and script published,
 is the launch headline. The procedure, harness, targets and funnel are in
 [evaluation.md](../design/evaluation.md).
+
+**Amended for 0.1 (2026-12-21).** The owner chose to build the Claude Code
+adapter alongside the engine, before the 150-pull-request numbers exist,
+so the gate above did not decide whether phase 2 started. The harness in
+`eval/` is built and tried on a handful of pull requests; the full run and
+its published numbers still decide what is said at launch, and whether the
+project changes direction.
 
 ## 14. Alternatives considered
 

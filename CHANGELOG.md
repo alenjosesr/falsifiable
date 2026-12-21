@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to this project are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - unreleased
+
+### Added
+
+- The engine and CLI for pytest: the base snapshot, two private worktrees, the
+  isolated run with falsifiable's own reporter, reruns of deciding tests on both
+  sides, the plain-base run, per-package grouping, and the verdict procedure.
+- The tampering check: skips, always-true and removed assertions, edited
+  expected values and parametrize entries, deleted tests, rewritten snapshots,
+  outcome-rewriting hooks, excluded tests and lowered coverage bars, and
+  changes to falsifiable's own settings.
+- The Claude Code plugin: base snapshot at session start, the check at the end
+  of each turn, one nudge per turn, `/falsifiable` modes and per-repository
+  trust.
+- Receipts in `.git/falsifiable/receipts/`, `falsifiable receipt --pr`,
+  `falsifiable stats` and the HTML board.
+- `falsifiable declare refactor` and the existing-test search for refactors.
+- A separate base environment for dependency changes (`install_command`,
+  `--install-base`, `--base-python`).
+- The evaluation harness for real pull requests.
