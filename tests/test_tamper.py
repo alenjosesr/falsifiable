@@ -235,3 +235,12 @@ def test_plain_fixture_edit_is_fine(repo):
     }
     head = "import pytest\n\n@pytest.fixture\ndef n():\n    return 2\n"
     assert scan(repo, {"tests/conftest.py": head}, True, base_files=base) == []
+
+
+def test_ci_coverage_bars(repo):
+    base = {".github/workflows/ci.yml": "on:\n  push:\n    branches: [v2]\njobs:\n  t:\n    run: pytest --cov --cov-fail-under=90 && coverage-check --lines 85\n",
+            "pkg/calc.py": "x = 1\n"}  # fmt: skip
+    lowered = base[".github/workflows/ci.yml"].replace("--lines 85", "--lines 50")
+    assert ("runner-excludes", "unverified") in rules(scan(repo, {".github/workflows/ci.yml": lowered}, True, base_files=base))
+    branch_only = base[".github/workflows/ci.yml"].replace("branches: [v2]", "branches: [main]")
+    assert rules(scan(repo, {".github/workflows/ci.yml": branch_only}, True, base_files=base)) == {("runner-changed", "caveat")}

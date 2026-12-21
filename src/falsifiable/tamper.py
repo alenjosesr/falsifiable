@@ -410,12 +410,11 @@ def runner_lines(path: str, text: str | None) -> list | None:
     return None
 
 
-def _threshold(lines: list, keys: tuple) -> dict:
+def _threshold(lines: list) -> dict:
     found = {}
     for line in lines:
         for key, num in THRESHOLD.findall(line):
-            if key.startswith(keys):
-                found.setdefault(key, float(num))
+            found.setdefault(key, float(num))
     return found
 
 
@@ -424,8 +423,10 @@ def _lowered(old: list, new: list, path: str) -> list:
     name = PurePosixPath(path).name
     if name == "conftest.py":
         return []
-    keys = ("fail",) if path.startswith(".github/") or name == "noxfile.py" else ("",)
-    before, after = _threshold(old, keys), _threshold(new, keys)
+    if path.startswith(".github/") or name == "noxfile.py":
+        # CI files also say "branches: [v2]": read only lines about coverage there.
+        old, new = ([line for line in lines if "cov" in line.lower()] for lines in (old, new))
+    before, after = _threshold(old), _threshold(new)
     return [key for key, value in before.items() if after.get(key, 0.0) < value]
 
 
