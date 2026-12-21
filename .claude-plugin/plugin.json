@@ -6,5 +6,6 @@
   "homepage": "https://github.com/alenjosesr/falsifiable",
   "repository": "https://github.com/alenjosesr/falsifiable",
   "license": "Apache-2.0",
+  "types": "./hooks/band/types.d.ts",
   "keywords": ["testing", "tdd", "pytest", "verification", "hooks", "agents"]
 }

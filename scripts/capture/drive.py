@@ -184,7 +184,10 @@ def wait(pattern, timeout, idle=4.0, turn=False):
 try:
     wait(r"❯|>\s", 40, idle=2)
     snap("start")
-    for i, p in enumerate(prompt.split("|||"), 1):
+    if not prompt:  # just the opening screen, the band included
+        pump(6)
+        snap("turn-0")
+    for i, p in enumerate(prompt.split("|||") if prompt else [], 1):
         send(p.strip())
         pump(1)
         send("\r")

@@ -41,9 +41,14 @@ def _parser() -> argparse.ArgumentParser:
 
     sub.add_parser("stats", help="verdict counts for this repository")
 
+    st = sub.add_parser("status", help="the last verdict, this month's proof rate and the mode")
+    st.add_argument("--json", action="store_true", help="print JSON")
+    st.add_argument("--session", help="read this session's mode")
+
     m = sub.add_parser("mode", help="show or switch the mode")
     m.add_argument("mode", nargs="?", choices=MODES)
     m.add_argument("--project", action="store_true", help="change the repository's default")
+    m.add_argument("--session", help="switch this session rather than the newest one")
 
     d = sub.add_parser("declare", help="declare the change a refactor")
     d.add_argument("what", choices=["refactor"])
@@ -113,6 +118,14 @@ def cmd_stats(args) -> int:
     return 0
 
 
+def cmd_status(args) -> int:
+    from falsifiable import status
+
+    s = status.status(_paths(), sid=args.session)
+    sys.stdout.write(json.dumps(s) + "\n" if args.json else status.render(s))
+    return 0
+
+
 def newest_session(paths) -> session.Session | None:
     """The session that touched its file last: the one the agent's shell belongs to."""
     files = sorted(session.folder(paths).glob("session-*.json"), key=lambda p: p.stat().st_mtime)
@@ -133,7 +146,10 @@ def cmd_mode(args) -> int:
         print(f"falsifiable: default mode for this repository is {mode} ({target.name})")
         return 0
     default = config.load(paths.toplevel, paths.toplevel).mode
-    s = newest_session(paths)
+    if args.session:
+        s = session.load(paths, session.safe_id(args.session))
+    else:
+        s = newest_session(paths)
     if args.mode is None:
         current = (s and s.mode) or default
         print(f"falsifiable: {current} (project default: {default})")
@@ -217,6 +233,6 @@ def cmd_prepare(args) -> int:
 
 COMMANDS = {
     "check": cmd_check, "receipt": cmd_receipt, "board": cmd_board, "stats": cmd_stats,
-    "mode": cmd_mode, "declare": cmd_declare, "trust": cmd_trust, "hook": cmd_hook,
-    "prepare": cmd_prepare,
+    "status": cmd_status, "mode": cmd_mode, "declare": cmd_declare, "trust": cmd_trust,
+    "hook": cmd_hook, "prepare": cmd_prepare,
 }  # fmt: skip

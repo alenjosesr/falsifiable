@@ -18,6 +18,9 @@ All notable changes to this project are listed here. The format follows
 - The Claude Code plugin: base snapshot at session start, the check at the end
   of each turn, one nudge per turn, `/falsifiable` modes and per-repository
   trust.
+- The Claude Code band above the prompt: the last verdict, recent checks, this
+  month's proof rate and the mode, with Receipt, Board and mode buttons;
+  `falsifiable status [--json]` and `falsifiable mode --session` behind it.
 - Receipts in `.git/falsifiable/receipts/`, `falsifiable receipt --pr`,
   `falsifiable stats` and the HTML board.
 - `falsifiable declare refactor` and the existing-test search for refactors.

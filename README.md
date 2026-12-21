@@ -45,6 +45,13 @@ it: it named the test that would prove the fix. One more line from the user:
 
 The new test is red on the old code and green on the new: **proven**.
 
+Between turns, a band above the prompt keeps the last verdict, the strip of
+recent checks and this month's proof rate in view. **Receipt** copies the
+pull-request text, **Board** opens the board, and the dot switches the mode
+for this session:
+
+<img src="docs/images/screens/claude-band.png" alt="The falsifiable band above the Claude Code prompt: falsifiable, proven, 1 of 4 touched tests..., a strip of five coloured bars (amber, three red, green), 1/5 proven this month, then the buttons nudge, Receipt and Board." width="100%">
+
 ## Why
 
 | What goes wrong | What falsifiable does |
@@ -207,6 +214,7 @@ when there is a `uv.lock`) into a separate environment.
 | `falsifiable receipt [--pr]` | Print the latest receipt; `--pr` makes it safe to paste |
 | `falsifiable board [--all] [--no-open]` | The board for this repository, or every repository on this machine |
 | `falsifiable stats` | Verdict counts for this repository |
+| `falsifiable status [--json]` | The last verdict, this month's proof rate, the mode and trust: what the band shows |
 | `falsifiable declare refactor "why"` | Declare the change a refactor: green on both reads as behaviour kept |
 | `falsifiable trust` | Same as `/falsifiable trust` |
 
@@ -353,7 +361,8 @@ The design, with every decision and the review history, is in
 ```text
 falsifiable/
 ├── .claude-plugin/       plugin.json, marketplace.json, icon: the repository root is the plugin
-├── hooks/hooks.json      SessionStart, UserPromptSubmit and Stop hooks
+├── hooks/hooks.json      SessionStart, UserPromptSubmit and Stop hooks, and the band
+│   └── band/             the band above the prompt (a Claude Code hooks module)
 ├── commands/             /falsifiable
 ├── skills/falsifiable/   what the agent is told about verdicts and refactors
 ├── bin/falsifiable       runs the engine from a checkout, nothing installed
