@@ -5,8 +5,9 @@ usage: uv run --with pyte python -I drive.py OUT_DIR CWD "PROMPT 1|||PROMPT 2" [
 Each turn's screen is saved as OUT_DIR/turn-N.json (cells with colours) and .txt.
 render.py turns a saved screen into a PNG. Nothing on the screen is edited.
 
-It answers permission prompts itself, but only for reads, edits, python, pytest and git
-inside the project; anything else stops the run. Use it on a throwaway project.
+It answers permission prompts itself, but only for the short list in ALLOWED, with no
+paths outside the project; anything else stops the run. The agent's tests still run
+with your permissions, so use a throwaway project, ideally in a container or VM.
 """
 
 import fcntl
@@ -107,7 +108,10 @@ def approve_prompts():
         send("\r")
         pump(2)
         return True
-    if "Do you want to proceed?" in t or "Do you want to make this edit" in t:
+    if "Do you want to make this edit" in t:
+        # acceptEdits already covers files inside the project: a prompt means outside it
+        refuse(t)
+    if "Do you want to proceed?" in t:
         lines = t.splitlines()
         rules = [i for i, ln in enumerate(lines) if ln.strip().startswith("╌")]
         cmd = (
@@ -115,33 +119,38 @@ def approve_prompts():
             if len(rules) >= 2
             else ""
         )
-        ok_first = (
-            "git ",
-            "cat ",
-            "ls",
-            "head ",
-            "tail ",
-            "grep ",
-            "python",
-            ".venv/bin/",
-            "pytest",
-            "uv ",
-            "cd ",
-        )
         parts = [x.strip() for x in re.split(r"&&|\|\||;|\|", cmd) if x.strip()]
-        edit = "make this edit" in t
-        if not edit and (
-            not parts
-            or not all(x.startswith(ok_first) for x in parts)
-            or re.search(r"\brm\b|>\s*[/~]|\.\.|curl|wget|sudo", cmd.replace("2>&1", ""))
-        ):
-            log.write("REFUSED prompt:\n" + t + "\n")
-            raise SystemExit("unexpected permission prompt; aborting")
-        log.write("approved: " + (cmd or "edit") + "\n")
+        if not parts or not all(x.startswith(ALLOWED) for x in parts) or FORBIDDEN.search(cmd):
+            refuse(t)
+        log.write("approved: " + cmd + "\n")
         send("\r")
         pump(2)
         return True
     return False
+
+
+# Commands the session may run when Claude Code asks. Running tests runs code the agent
+# wrote, so this narrows what a confused agent can reach; it is no sandbox.
+ALLOWED = (
+    ".venv/bin/python -m pytest",
+    "git status",
+    "git diff",
+    "git ls-files",
+    "git stash push",
+    "git stash pop",
+    "cat ",
+    "ls",
+    "head ",
+    "tail ",
+    "grep ",
+)
+# command substitution, inline code, paths outside the project, network, deletion
+FORBIDDEN = re.compile(r"\$\(|`|<\(|\s-c\b|(?:^|[\s=<>])[/~]|\.\.|\brm\b|curl|wget|sudo|\bgit\s+-")
+
+
+def refuse(screen_text):
+    log.write("REFUSED prompt:\n" + screen_text + "\n")
+    raise SystemExit("unexpected permission prompt; aborting")
 
 
 def wait(pattern, timeout, idle=4.0, turn=False):

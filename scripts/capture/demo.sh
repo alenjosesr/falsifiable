@@ -1,6 +1,7 @@
 #!/bin/sh
 # Rebuild the README's Claude Code screens from a real session on a throwaway project.
-# Uses a little model usage. Output: <work>/shots/turn-1.png and turn-2.png.
+# Uses a little model usage. The agent's tests run with your permissions: run it
+# in a container or VM if you can. Output: <work>/shots/turn-1.png and turn-2.png.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -40,8 +41,8 @@ git init -q && git add -A && git -c user.email=demo@example.com -c user.name=dem
 uv run -q --with pyte python -I "$here/drive.py" "$work/shots" "$proj" \
   "apply_discount returns a negative price when the discount is over 100%. Clamp it at zero. Keep it small: just add one test that a 10% discount still works.|||ok, add the clamp test" \
   --setting-sources project,local --plugin-dir "$root" --permission-mode acceptEdits \
-  --allowedTools Read Glob Grep "Bash(.venv/bin/python:*)" "Bash(python:*)" "Bash(pytest:*)" \
-  "Bash(git ls-files:*)" "Bash(git diff:*)" "Bash(git status:*)" "Bash(cat:*)" "Bash(ls:*)"
+  --allowedTools Read Glob Grep "Bash(.venv/bin/python -m pytest:*)" \
+  "Bash(git ls-files:*)" "Bash(git diff:*)" "Bash(git status:*)"
 for n in 1 2; do
   python3 -I "$here/render.py" "$work/shots/turn-$n.json" "$work/shots/turn-$n.png" --title "~/invoice — claude"
 done
