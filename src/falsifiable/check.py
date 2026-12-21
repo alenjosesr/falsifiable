@@ -373,6 +373,8 @@ class _Check:
         if self.base_python:
             return self.base_python
         chosen = self.base_python_arg or self.cfg.base_python
+        if chosen and not Path(chosen).expanduser().is_absolute():
+            chosen = str(self.root / chosen)  # relative to the repository, never to PATH
         if chosen:
             try:
                 subprocess.run([chosen, "-c", "pass"], check=True, timeout=30, capture_output=True)
@@ -438,10 +440,11 @@ class _Check:
         if any(r.timed_out for r in again.values()):
             p.check_error = "the time limit passed during the reruns"
             raise _Stop
+        ids = {t.id for t in cases}
         for t in deciding:
             for side, res in again.items():
                 first = getattr(t, side)
-                second = _outcomes(res, set()).get(t.id)
+                second = _outcomes(res, ids).get(t.id)
                 if first is not None and (second is None or second.passed != first.passed):
                     t.flaky = True
 
