@@ -9,7 +9,7 @@
       "name": "falsifiable",
       "source": "./",
       "description": "Proves the tests your agent wrote fail without its change.",
-      "version": "0.1.0"
+      "version": "0.1.1"
     }
   ]
 }

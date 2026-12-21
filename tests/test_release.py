@@ -34,7 +34,9 @@ def test_notes_are_the_changelog_section():
     release = load()
     current = next(iter(release.versions(ROOT).values()))
     notes = release.notes(ROOT, current)
-    assert notes.startswith("### Added") and "junit_command" in notes and "## [" not in notes
+    assert notes.startswith("### ") and "## [" not in notes
+    first = release.notes(ROOT, "0.1.0")
+    assert first.startswith("### Added") and "junit_command" in first and "## [" not in first
 
 
 def test_bump_changes_every_file(tmp_path):
@@ -44,3 +46,27 @@ def test_bump_changes_every_file(tmp_path):
         shutil.copy(ROOT / rel, tmp_path / rel)
     release.bump(tmp_path, "0.2.0")
     assert set(release.versions(tmp_path).values()) == {"0.2.0"}
+
+
+def test_the_pypi_readme_links_only_to_full_urls():
+    """PyPI shows the README without the repository's files: every link must be absolute."""
+    import re
+
+    try:
+        import tomllib as toml
+    except ImportError:  # Python < 3.11
+        from falsifiable._vendor import tomli as toml
+
+    conf = toml.loads((ROOT / "pyproject.toml").read_text())
+    hook = conf["tool"]["hatch"]["metadata"]["hooks"]["fancy-pypi-readme"]
+    text = (ROOT / "README.md").read_text()
+    for sub in hook["substitutions"]:
+        text = re.sub(sub["pattern"], sub["replacement"], text)
+    relative = re.findall(
+        r'(?:src|srcset|href)="(?!https://)[^"]*"|\]\((?!https://|#)[^)]*\)', text
+    )
+    assert relative == []
+    assert (
+        'src="https://raw.githubusercontent.com/alenjosesr/falsifiable/main/docs/images/logo.svg"'
+        in text
+    )

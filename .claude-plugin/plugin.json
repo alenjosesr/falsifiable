@@ -1,6 +1,6 @@
 {
   "name": "falsifiable",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Proves the tests your agent wrote fail without its change. Runs the touched tests before and after, and sends the agent back once when a test proves nothing.",
   "author": { "name": "alenjosesr", "url": "https://github.com/alenjosesr" },
   "homepage": "https://github.com/alenjosesr/falsifiable",
