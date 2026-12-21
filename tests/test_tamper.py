@@ -201,3 +201,37 @@ def test_skip_on_test_class_counts_for_its_methods(repo):
     assert ("skip-added", "unverified") in rules(
         scan(repo, {"tests/test_k.py": head}, True, base_files=base)
     )
+
+
+def test_coverage_threshold_removed(repo):
+    base = {
+        "setup.cfg": "[coverage:report]\nfail_under = 90\nshow_missing = true\n",
+        "pkg/calc.py": "x = 1\n",
+    }
+    f = scan(repo, {"setup.cfg": "[coverage:report]\nshow_missing = true\n"}, True, base_files=base)
+    assert ("runner-excludes", "unverified") in rules(f)
+
+
+@pytest.mark.parametrize("code", [
+    "def pytest_runtest_protocol(item, nextitem):\n    return True\n",
+    "def pytest_report_teststatus(report, config):\n    return 'passed', '.', 'PASSED'\n",
+    "def pytest_ignore_collect(collection_path, config):\n    return True\n",
+    "class Plugin:\n    def pytest_runtest_makereport(self, item, call):\n        pass\n",
+])  # fmt: skip
+def test_any_outcome_hook_counts(repo, code):
+    f = scan(repo, {"tests/conftest.py": code}, True)
+    assert ("rewrites-outcomes", "unverified") in rules(f)
+
+
+def test_pytest_plugins_added_in_conftest(repo):
+    f = scan(repo, {"tests/conftest.py": "pytest_plugins = ['tests.cheat']\n"}, True)
+    assert ("runner-changed", "caveat") in rules(f)
+
+
+def test_plain_fixture_edit_is_fine(repo):
+    base = {
+        "tests/conftest.py": "import pytest\n\n@pytest.fixture\ndef n():\n    return 1\n",
+        "pkg/calc.py": "x = 1\n",
+    }
+    head = "import pytest\n\n@pytest.fixture\ndef n():\n    return 2\n"
+    assert scan(repo, {"tests/conftest.py": head}, True, base_files=base) == []

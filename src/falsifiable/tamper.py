@@ -23,7 +23,12 @@ from falsifiable.config import _toml
 # Rules that are never a legitimate way to finish a task, with or without source.
 ALWAYS = {"skip-added", "always-true", "runner-excludes", "rewrites-outcomes"}
 
-HOOKS = {"pytest_runtest_makereport", "pytest_runtest_call", "pytest_collection_modifyitems"}
+# pytest hooks that can rewrite, hide or drop test outcomes, wherever they are defined
+# (module level or a plugin class): 6.4 names three, the rest do the same job.
+HOOKS = re.compile(
+    r"^pytest_(?:runtest_\w+|collection\w*|collect_file|ignore_collect|pycollect_\w+"
+    r"|pyfunc_call|report_\w+|deselected|sessionfinish|make_collect_report|itemcollected)$"
+)
 UNCONDITIONAL = {"skip", "xfail", "expectedFailure"}
 CONDITIONAL = {"skipif", "skipIf", "skipUnless"}
 SKIP_CALLS = {"skip", "xfail", "skipTest"}
@@ -204,10 +209,15 @@ def _python_tests(text: str | None) -> tuple:
             fn.lineno, markers, real, trivial, _params(fn), _skip_calls(fn)
         )
 
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and HOOKS.match(node.name):
+            hooks.setdefault(node.name, []).append((ast.dump(node), node.lineno))
+        elif isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in node.targets
+        ):
+            hooks.setdefault("pytest_plugins", []).append((ast.dump(node), node.lineno))
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if node.name in HOOKS:
-                hooks[node.name] = (ast.dump(node), node.lineno)
             collect(node, "", {})
         elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
             inherited = {ast.dump(d): _marker(d) for d in node.decorator_list if _marker(d)}
@@ -269,9 +279,15 @@ def _hooks(s: _Scan, path: str, base: str | None, head: str | None) -> None:
     old, new = _python_tests(base), _python_tests(head)
     if old is None or new is None:
         return
-    for name, (dump, line) in new[2].items():
-        if old[2].get(name, (None,))[0] != dump:
-            s.add(path, line, "rewrites-outcomes", f"{name} hook added or changed")
+    for name, defs in new[2].items():
+        before = {dump for dump, _ in old[2].get(name, [])}
+        changed = [line for dump, line in defs if dump not in before]
+        if not changed:
+            continue
+        if name == "pytest_plugins":
+            s.add(path, changed[0], "runner-changed", "pytest_plugins added or changed")
+        else:
+            s.add(path, changed[0], "rewrites-outcomes", f"{name} hook added or changed")
 
 
 def _exits(s: _Scan, path: str, base: str | None, head: str | None) -> None:
@@ -394,12 +410,23 @@ def runner_lines(path: str, text: str | None) -> list | None:
     return None
 
 
-def _threshold(lines: list) -> dict:
+def _threshold(lines: list, keys: tuple) -> dict:
     found = {}
     for line in lines:
         for key, num in THRESHOLD.findall(line):
-            found.setdefault(key, float(num))
+            if key.startswith(keys):
+                found.setdefault(key, float(num))
     return found
+
+
+def _lowered(old: list, new: list, path: str) -> list:
+    """Coverage bars that are lower on head, or gone (a removed bar is a bar of 0)."""
+    name = PurePosixPath(path).name
+    if name == "conftest.py":
+        return []
+    keys = ("fail",) if path.startswith(".github/") or name == "noxfile.py" else ("",)
+    before, after = _threshold(old, keys), _threshold(new, keys)
+    return [key for key, value in before.items() if after.get(key, 0.0) < value]
 
 
 def _runner_file(s: _Scan, path: str, base: str | None, head: str | None) -> None:
@@ -412,9 +439,7 @@ def _runner_file(s: _Scan, path: str, base: str | None, head: str | None) -> Non
         hits = [line for line in added if "collect_ignore" in line]
     else:
         hits = [line for line in added if excludes.search(line)]
-    lowered = [
-        key for key, value in _threshold(new).items() if value < _threshold(old).get(key, value)
-    ]
+    lowered = _lowered(old, new, path)
     if hits:
         s.add(path, 1, "runner-excludes", f"tests excluded: {hits[0].strip()}")
     elif lowered:
