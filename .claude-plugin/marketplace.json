@@ -1,6 +1,9 @@
 {
   "name": "falsifiable",
-  "owner": { "name": "alenjosesr" },
+  "owner": {
+    "name": "alenjosesr"
+  },
+  "description": "falsifiable: proof that the tests an AI agent wrote fail without its change.",
   "plugins": [
     {
       "name": "falsifiable",
