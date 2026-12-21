@@ -9,6 +9,7 @@ wrong type are ignored with a warning, so a typo never breaks a check.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
@@ -89,7 +90,11 @@ def _disk(folder: Path):
 
 
 def _commit(root: Path, commit: str, folder: Path):
-    rel = Path(folder).resolve().relative_to(Path(root).resolve()).as_posix()
+    # The repository path of the folder, from the path itself: never follow a symlink on
+    # disk, which could point anywhere (or outside the repository).
+    rel = os.path.relpath(os.path.abspath(folder), os.path.abspath(root)).replace(os.sep, "/")
+    if rel == ".." or rel.startswith("../"):
+        raise ValueError(f"{folder} is outside the repository")
     prefix = "" if rel == "." else rel + "/"
 
     def read(name: str):

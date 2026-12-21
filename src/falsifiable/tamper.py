@@ -537,6 +537,12 @@ def scan(root: Path, base: str, head: str, change, source_changed_for_tamper: bo
     return s.findings
 
 
+def _settings_at(config, folder: Path, root: Path, commit: str) -> dict:
+    loaded = asdict(config.load(folder, root, commit=commit))
+    loaded.pop("warnings", None)
+    return loaded
+
+
 def _checker_settings(s: _Scan, root: Path, base: str, head: str, paths: list) -> None:
     """Compare the settings falsifiable would use, merged as config.load merges them, at
     base and head, for every folder whose config changed."""
@@ -544,14 +550,12 @@ def _checker_settings(s: _Scan, root: Path, base: str, head: str, paths: list) -
 
     for path in paths:
         folder = Path(root) / PurePosixPath(path).parent
-        old, new = (
-            {
-                k: v
-                for k, v in asdict(config.load(folder, root, commit=c)).items()
-                if k != "warnings"
-            }
-            for c in (base, head)
-        )
+        try:
+            old = _settings_at(config, folder, root, base)
+            new = _settings_at(config, folder, root, head)
+        except Exception:  # noqa: BLE001 - unreadable settings fail closed
+            s.add(path, 1, "checker-config", "falsifiable's settings here couldn't be compared")
+            continue
         if _steering(old) != _steering(new) or _weaker(old, new):
             s.add(path, 1, "checker-config", "falsifiable's own settings changed in the change")
         elif old != new:

@@ -305,3 +305,24 @@ def test_identical_config_moved_between_files_is_fine(repo):
     f = scan(repo, {"pyproject.toml": "[project]\nname = 'x'\n", "falsifiable.toml": "timeout_seconds = 60\n"},
              True, base_files=base)  # fmt: skip
     assert not [x for x in f if x.rule.startswith("checker")]
+
+
+def test_symlinked_config_folder_fails_closed(repo, tmp_path):
+    import os
+
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    repo.write("pkg/calc.py", "x = 1\n")
+    base = repo.commit()
+    os.symlink(outside, repo.root / "linked")
+    repo.write("linked2/falsifiable.toml", "python = '/bin/true'\n")
+    head = repo.commit()
+    from falsifiable import changes, config, tamper
+
+    # make the folder of a changed config file a symlink out of the repository on disk
+    (repo.root / "linked2" / "falsifiable.toml").unlink()
+    (repo.root / "linked2").rmdir()
+    os.symlink(outside, repo.root / "linked2")
+    ch = changes.analyze(repo.root, base, head, config.Config())
+    found = tamper.scan(repo.root, base, head, ch, source_changed_for_tamper=True)
+    assert ("checker-config", "unverified") in {(f.rule, f.severity) for f in found}
