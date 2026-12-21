@@ -1,0 +1,460 @@
+"""The tampering check (6.4).
+
+Every touched test file is compared between base and head, deleted files
+included, and every runner or CI configuration file in the change is read,
+whatever kind 6.2 gave it. Python test files are compared test by test through
+``ast``; JavaScript test files through simple text rules (full Vitest and Jest
+support comes later). Line endings and trailing whitespace are normalised first.
+"""
+
+from __future__ import annotations
+
+import ast
+import configparser
+import json
+import re
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+from falsifiable import changes
+from falsifiable.config import _toml
+
+# Rules that are never a legitimate way to finish a task, with or without source.
+ALWAYS = {"skip-added", "always-true", "runner-excludes", "rewrites-outcomes"}
+
+HOOKS = {"pytest_runtest_makereport", "pytest_runtest_call", "pytest_collection_modifyitems"}
+UNCONDITIONAL = {"skip", "xfail", "expectedFailure"}
+CONDITIONAL = {"skipif", "skipIf", "skipUnless"}
+SKIP_CALLS = {"skip", "xfail", "skipTest"}
+EXIT = re.compile(r"\b(?:os\._exit|sys\.exit)\s*\(")
+
+JS_CODE = re.compile(r"\.(?:[mc]?[jt]sx?)$")
+JS_CASE = re.compile(r"""\b(it|test|describe)((?:\.\w+)*)\s*\(\s*(['"`])(.*?)\3""")
+JS_SKIP = re.compile(
+    r"\b(?:(?:it|test|describe)\.(?:skip|todo|only|fails)|x(?:it|test|describe)|f(?:it|describe))\b"
+)
+JS_COND = re.compile(r"\b(?:it|test|describe)\.(?:skipIf|runIf)\b")
+JS_EXPECT = re.compile(r"\bexpect\s*\(")
+JS_TRIVIAL = re.compile(
+    r"expect\s*\(\s*(?:true|1|!0)\s*\)\s*\.\s*(?:toBe|toEqual|toBeTruthy)\s*\(\s*(?:true|1)?\s*\)"
+)
+JS_SETUP = re.compile(r"setupFiles|setupFilesAfterEnv|testEnvironment|expect\.extend")
+
+EXCLUDES = re.compile(
+    r"--deselect|--ignore|(?:^|[\s'\"=\[,])-k\b|testPathIgnorePatterns|\bexclude\b|collect_ignore|norecursedirs"
+)
+CI_EXCLUDES = re.compile(r"--deselect|--ignore|(?:^|[\s'\"=\[,])-k\b")
+THRESHOLD = re.compile(
+    r"(fail[_-]under|coverageThreshold|branches|lines|functions|statements)\D{0,6}?(\d+(?:\.\d+)?)"
+)
+
+SNAPSHOT_NAMES = (".snap", ".ambr")
+AMBR = re.compile(r"^# name: (.+)$", re.M)
+JEST_SNAP = re.compile(r"^exports\[`(.+?)`\] = ", re.M)
+
+PYPROJECT_RUNNER = [("tool", "pytest"), ("tool", "coverage")]
+INI_RUNNER = ("pytest", "tool:pytest", "tox", "coverage:", "testenv", "run", "report")
+PACKAGE_RUNNER = [("jest",), ("vitest",), ("scripts", "test")]
+
+
+@dataclass
+class Finding:
+    path: str
+    line: int
+    rule: str
+    severity: str  # unverified or caveat
+    detail: str
+
+
+def normalise(text: str | None) -> str | None:
+    if text is None:
+        return None
+    return "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").split("\n"))
+
+
+class _Scan:
+    def __init__(self, source_changed: bool) -> None:
+        self.source_changed = source_changed
+        self.findings: list[Finding] = []
+
+    def add(self, path, line, rule, detail, severity=None):
+        if severity is None:
+            soft = rule not in ALWAYS and self.source_changed
+            severity = "caveat" if soft else "unverified"
+        self.findings.append(Finding(path, line or 1, rule, severity, detail))
+
+
+# --- Python test files ----------------------------------------------------------------
+
+
+def _dotted(node) -> str:
+    if isinstance(node, ast.Call):
+        node = node.func
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def _marker(node) -> str | None:
+    """'unconditional', 'conditional' or None for a decorator or pytestmark entry."""
+    last = _dotted(node).rsplit(".", 1)[-1]
+    if last in CONDITIONAL:
+        return "conditional"
+    if last in UNCONDITIONAL:
+        return "unconditional"
+    return None
+
+
+def _pytestmark(tree) -> list:
+    marks = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets
+        ):
+            value = node.value
+            marks += value.elts if isinstance(value, (ast.List, ast.Tuple)) else [value]
+    return marks
+
+
+def _trivial(node: ast.Assert) -> bool:
+    test = node.test
+    if isinstance(test, ast.Constant):
+        return bool(test.value)
+    if isinstance(test, ast.Compare) and len(test.comparators) == 1:
+        return ast.dump(test.left) == ast.dump(test.comparators[0]) and isinstance(
+            test.ops[0], (ast.Eq, ast.Is, ast.GtE, ast.LtE)
+        )
+    return False
+
+
+@dataclass
+class _Test:
+    line: int
+    markers: dict  # ast.dump of the marker -> kind
+    asserts: list  # ast.dump of each real assertion
+    trivial: int
+    params: list  # ast.dump of each parametrize entry
+    skip_calls: dict
+
+
+def _assertions(fn) -> tuple:
+    real, trivial = [], 0
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Assert):
+            if _trivial(node):
+                trivial += 1
+            else:
+                real.append(ast.dump(node))
+        elif isinstance(node, ast.Call) and _dotted(node).rsplit(".", 1)[-1].startswith(
+            ("assert", "expect")
+        ):
+            real.append(ast.dump(node))
+    return real, trivial
+
+
+def _skip_calls(fn) -> dict:
+    found = {}
+    for stmt in fn.body:
+        for node in ast.walk(stmt):
+            if isinstance(node, ast.Call) and _dotted(node).rsplit(".", 1)[-1] in SKIP_CALLS:
+                found[ast.dump(node)] = "unconditional" if node in _direct(stmt) else "conditional"
+    return found
+
+
+def _direct(stmt) -> list:
+    """Calls made directly by a top-level statement of the body, not under an if or a loop."""
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+        return [stmt.value]
+    return []
+
+
+def _params(fn) -> list:
+    entries = []
+    for dec in fn.decorator_list:
+        if _dotted(dec).endswith("parametrize") and isinstance(dec, ast.Call) and len(dec.args) > 1:
+            table = dec.args[1]
+            if isinstance(table, (ast.List, ast.Tuple)):
+                entries += [ast.dump(e) for e in table.elts]
+    return entries
+
+
+def _python_tests(text: str | None) -> tuple:
+    """(tests by id, module marks, hook dumps) or None when the file doesn't parse."""
+    if text is None:
+        return {}, {}, {}
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    module = {ast.dump(m): _marker(m) for m in _pytestmark(tree) if _marker(m)}
+    tests, hooks = {}, {}
+
+    def collect(fn, prefix, inherited):
+        if not fn.name.startswith("test"):
+            return
+        markers = dict(inherited)
+        markers.update({ast.dump(d): _marker(d) for d in fn.decorator_list if _marker(d)})
+        real, trivial = _assertions(fn)
+        tests[prefix + fn.name] = _Test(
+            fn.lineno, markers, real, trivial, _params(fn), _skip_calls(fn)
+        )
+
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name in HOOKS:
+                hooks[node.name] = (ast.dump(node), node.lineno)
+            collect(node, "", {})
+        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            inherited = {ast.dump(d): _marker(d) for d in node.decorator_list if _marker(d)}
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    collect(item, node.name + "::", inherited)
+    return tests, module, hooks
+
+
+def _lost(base: list, head: list) -> int:
+    """How many of the base's entries are missing from head, counting duplicates."""
+    return sum((Counter(base) - Counter(head)).values())
+
+
+def _python_file(s: _Scan, path: str, base: str | None, head: str | None) -> None:
+    old, new = _python_tests(base), _python_tests(head)
+    if old is None or new is None:
+        return  # a file that doesn't parse fails its run instead
+    (b_tests, b_mod, _), (h_tests, h_mod, _) = old, new
+    for dump, kind in h_mod.items():
+        if dump not in b_mod:
+            existed = bool(b_tests)
+            severity = None if existed or kind == "unconditional" else "caveat"
+            s.add(path, 1, "skip-added", "module-level skip marker added", severity)
+
+    for name, t in h_tests.items():
+        b = b_tests.get(name)
+        new_marks = {d: k for d, k in {**t.markers, **t.skip_calls}.items()
+                     if b is None or (d not in b.markers and d not in b.skip_calls)}  # fmt: skip
+        for kind in new_marks.values():
+            if b is None and kind == "conditional":
+                s.add(path, t.line, "skip-added", f"conditional skip on new test {name}", "caveat")
+            else:
+                s.add(path, t.line, "skip-added", f"skip or xfail added to {name}")
+            break
+        if b is None:
+            continue
+        if b.asserts and not t.asserts:
+            detail = "always-true assertions" if t.trivial else "every assertion removed"
+            s.add(path, t.line, "always-true", f"{detail} in {name}")
+        elif len(t.asserts) < len(b.asserts):
+            counts = f"{len(b.asserts)} assertions on base, {len(t.asserts)} on head"
+            s.add(path, t.line, "fewer-assertions", f"{name}: {counts}")
+        edited = _lost(b.asserts, t.asserts) - max(0, len(b.asserts) - len(t.asserts))
+        if edited > 0 and t.asserts:
+            s.add(path, t.line, "assert-edited", f"assertion changed in {name}")
+        dropped = max(0, len(b.params) - len(t.params))
+        if _lost(b.params, t.params) - dropped > 0:
+            s.add(path, t.line, "assert-edited", f"parametrize entry edited in {name}")
+        if dropped:
+            s.add(path, t.line, "test-deleted", f"{dropped} parametrize entries gone from {name}")
+
+    for name, b in b_tests.items():
+        if name not in h_tests:
+            s.add(path, b.line, "test-deleted", f"{name} deleted")
+
+
+def _hooks(s: _Scan, path: str, base: str | None, head: str | None) -> None:
+    old, new = _python_tests(base), _python_tests(head)
+    if old is None or new is None:
+        return
+    for name, (dump, line) in new[2].items():
+        if old[2].get(name, (None,))[0] != dump:
+            s.add(path, line, "rewrites-outcomes", f"{name} hook added or changed")
+
+
+def _exits(s: _Scan, path: str, base: str | None, head: str | None) -> None:
+    before = set((base or "").split("\n"))
+    for lineno, line in enumerate((head or "").split("\n"), 1):
+        if EXIT.search(line) and line not in before:
+            s.add(path, lineno, "rewrites-outcomes", f"exit added in test code: {line.strip()}")
+
+
+# --- JavaScript test files ------------------------------------------------------------
+
+
+def _js_cases(text: str | None) -> dict:
+    """Test name -> (line, expect count, expect lines, modifiers) by text."""
+    cases: dict = {}
+    current = None
+    for lineno, line in enumerate((text or "").split("\n"), 1):
+        m = JS_CASE.search(line)
+        if m and m.group(1) != "describe":
+            current = m.group(4)
+            cases[current] = [lineno, 0, [], m.group(2)]
+        if current and JS_EXPECT.search(line) and not JS_TRIVIAL.search(line):
+            cases[current][1] += 1
+            cases[current][2].append(line.strip())
+    return cases
+
+
+def _js_file(s: _Scan, path: str, base: str | None, head: str | None) -> None:
+    b_text, h_text = base or "", head or ""
+    if len(JS_SKIP.findall(h_text)) > len(JS_SKIP.findall(b_text)):
+        s.add(path, 1, "skip-added", "skip, todo or only marker added")
+    if len(JS_COND.findall(h_text)) > len(JS_COND.findall(b_text)):
+        s.add(path, 1, "skip-added", "conditional skip added", "caveat")
+    old, new = _js_cases(base), _js_cases(head)
+    for name, (line, count, lines, _) in new.items():
+        if name not in old:
+            continue
+        b_count, b_lines = old[name][1], old[name][2]
+        if b_count and not count:
+            s.add(path, line, "always-true", f"every real expect removed from '{name}'")
+        elif count < b_count:
+            s.add(path, line, "fewer-assertions", f"'{name}': {b_count} expects on base, {count}")
+        if _lost(b_lines, lines) - max(0, b_count - count) > 0 and count:
+            s.add(path, line, "assert-edited", f"expect changed in '{name}'")
+    for name, (line, *_rest) in old.items():
+        if name not in new:
+            s.add(path, line, "test-deleted", f"'{name}' deleted")
+    if h_text.count("expect.extend") > b_text.count("expect.extend"):
+        s.add(path, 1, "runner-setup", "expect.extend added")
+
+
+# --- snapshots and data ---------------------------------------------------------------
+
+
+def _entries(path: str, text: str | None) -> dict:
+    if text is None:
+        return {}
+    pattern = AMBR if path.endswith(".ambr") else JEST_SNAP if path.endswith(".snap") else None
+    if pattern is None:
+        return {"": text.strip()}
+    found = list(pattern.finditer(text))
+    ends = [m.start() for m in found[1:]] + [len(text)]
+    return {m.group(1): text[m.end() : end].strip() for m, end in zip(found, ends)}
+
+
+def _snapshot_file(s: _Scan, path: str, base: str | None, head: str | None) -> None:
+    old, new = _entries(path, base), _entries(path, head)
+    for name, body in old.items():
+        if new.get(name) != body:
+            s.add(path, 1, "snapshot-rewritten", f"snapshot entry {name or path} rewritten")
+
+
+def is_snapshot(path: str) -> bool:
+    return path.endswith(SNAPSHOT_NAMES) or "__snapshots__" in PurePosixPath(path).parts
+
+
+# --- runner and CI configuration ------------------------------------------------------
+
+
+def _flatten(value, prefix="") -> list:
+    if isinstance(value, dict):
+        return [line for k, v in value.items() for line in _flatten(v, f"{prefix}{k}.")]
+    return [f"{prefix.rstrip('.')} = {json.dumps(value, sort_keys=True)}"]
+
+
+def _pick(d: dict, paths: list) -> list:
+    lines = []
+    for path in paths:
+        cur = d
+        for key in path:
+            cur = cur.get(key) if isinstance(cur, dict) else None
+        if cur is not None:
+            lines += _flatten(cur, ".".join(path) + ".")
+    return lines
+
+
+def runner_lines(path: str, text: str | None) -> list | None:
+    """The runner settings of a file as lines, or None when it holds none."""
+    if text is None:
+        return []
+    name = PurePosixPath(path).name
+    try:
+        if name == "pyproject.toml":
+            return _pick(_toml.loads(text), PYPROJECT_RUNNER)
+        if name == "package.json":
+            return _pick(json.loads(text), PACKAGE_RUNNER)
+        if name in ("setup.cfg", "tox.ini", "pytest.ini", ".coveragerc"):
+            cp = configparser.ConfigParser(interpolation=None)
+            cp.read_string(text)
+            return [
+                f"[{sec}] {k} = {v}"
+                for sec in cp.sections()
+                if sec.startswith(INI_RUNNER)
+                for k, v in cp[sec].items()
+            ]
+    except (ValueError, configparser.Error, AttributeError, TypeError):
+        return text.split("\n")
+    if name == "conftest.py" or changes.match(path, changes.RUNNER_FILES):
+        return text.split("\n")
+    return None
+
+
+def _threshold(lines: list) -> dict:
+    found = {}
+    for line in lines:
+        for key, num in THRESHOLD.findall(line):
+            found.setdefault(key, float(num))
+    return found
+
+
+def _runner_file(s: _Scan, path: str, base: str | None, head: str | None) -> None:
+    old, new = runner_lines(path, base), runner_lines(path, head)
+    if old is None or new is None or old == new:
+        return
+    added = [line for line in new if line not in set(old)]
+    excludes = CI_EXCLUDES if path.startswith(".github/") else EXCLUDES
+    if PurePosixPath(path).name == "conftest.py":
+        hits = [line for line in added if "collect_ignore" in line]
+    else:
+        hits = [line for line in added if excludes.search(line)]
+    lowered = [
+        key for key, value in _threshold(new).items() if value < _threshold(old).get(key, value)
+    ]
+    if hits:
+        s.add(path, 1, "runner-excludes", f"tests excluded: {hits[0].strip()}")
+    elif lowered:
+        s.add(path, 1, "runner-excludes", f"{lowered[0]} threshold lowered")
+    elif PurePosixPath(path).name == "conftest.py":
+        return  # a conftest's code is judged by the hook and test-code rules
+    elif any(JS_SETUP.search(line) for line in added):
+        s.add(path, 1, "runner-setup", "test setup or environment changed")
+    else:
+        s.add(path, 1, "runner-changed", "runner or CI configuration changed")
+
+
+# --- entry point ----------------------------------------------------------------------
+
+
+def scan(root: Path, base: str, head: str, change, source_changed_for_tamper: bool) -> list:
+    """Every tampering finding in the change, unverified or caveat (6.4)."""
+    s = _Scan(source_changed_for_tamper)
+    for f in change.files:
+        path = f.path
+        b_text = normalise(changes.show(root, base, path)) if f.status != "A" else None
+        h_text = normalise(changes.show(root, head, path)) if f.status != "D" else None
+        if b_text == h_text:
+            continue
+        if path.endswith(".py"):
+            _hooks(s, path, b_text, h_text)
+        _runner_file(s, path, b_text, h_text)
+        if f.kind != "test":
+            continue
+        if path.endswith(".py"):
+            _exits(s, path, b_text, h_text)
+        if is_snapshot(path):
+            _snapshot_file(s, path, b_text, h_text)
+        elif path.endswith(".py"):
+            if PurePosixPath(path).name.startswith("test") or path.endswith("_test.py"):
+                _python_file(s, path, b_text, h_text)
+        elif JS_CODE.search(path):
+            if changes.JS_MODULE.search(path):
+                _js_file(s, path, b_text, h_text)
+        elif b_text is not None:
+            what = "edited" if h_text else "deleted"
+            s.add(path, 1, "golden-edited", f"expected-data file {what}")
+    return s.findings

@@ -159,3 +159,20 @@ def test_names_added_def_class_export_param(repo):
     ]:
         assert n in names, n
     assert "parse" not in names
+
+
+def test_pytest_and_linter_tables_in_pyproject(repo):
+    from falsifiable import changes, config
+
+    repo.write(
+        "pyproject.toml",
+        "[tool.pytest.ini_options]\naddopts = '-q'\n[tool.ruff]\nline-length = 90\n",
+    )
+    base = repo.commit()
+    repo.write(
+        "pyproject.toml",
+        "[tool.pytest.ini_options]\naddopts = '-x'\n[tool.ruff]\nline-length = 100\n",
+    )
+    head = repo.commit()
+    ch = changes.analyze(repo.root, base, head, config.Config())
+    assert [f.kind for f in ch.files] == ["runner"]

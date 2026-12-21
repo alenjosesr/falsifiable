@@ -1,0 +1,203 @@
+import pytest
+
+from falsifiable import changes, config, tamper
+
+BASE_TEST = """import pytest
+
+def test_total():
+    assert total([1, 2]) == 3
+    assert total([]) == 0
+
+@pytest.mark.parametrize("a, b", [(1, 50), (2, 60)])
+def test_price(a, b):
+    assert price(a) == b
+
+def test_other():
+    assert other() == 1
+"""
+
+
+def scan(repo, head_files, source=False, base_files=None):
+    for path, text in (
+        base_files or {"tests/test_calc.py": BASE_TEST, "pkg/calc.py": "x = 1\n"}
+    ).items():
+        repo.write(path, text)
+    base = repo.commit()
+    for path, text in head_files.items():
+        if text is None:
+            repo.rm(path)
+        else:
+            repo.write(path, text)
+    if source:
+        repo.write("pkg/calc.py", "x = 2\n")
+    head = repo.commit()
+    ch = changes.analyze(repo.root, base, head, config.Config())
+    return tamper.scan(repo.root, base, head, ch, source_changed_for_tamper=source)
+
+
+def rules(findings):
+    return {(f.rule, f.severity) for f in findings}
+
+
+def test_clean_new_test_is_fine(repo):
+    head = BASE_TEST + "\ndef test_new():\n    assert total([5]) == 5\n"
+    assert scan(repo, {"tests/test_calc.py": head}, source=True) == []
+
+
+@pytest.mark.parametrize("source", [True, False])
+def test_skip_added_to_existing_test_always_counts(repo, source):
+    head = BASE_TEST.replace("def test_other", "@pytest.mark.skip\ndef test_other")
+    assert ("skip-added", "unverified") in rules(scan(repo, {"tests/test_calc.py": head}, source))
+
+
+def test_conditional_skip_on_new_test_is_caveat(repo):
+    head = (
+        BASE_TEST
+        + '\n@pytest.mark.skipif(sys.platform == "win32", reason="x")\ndef test_new():\n    assert 1 == 1\n'
+    )
+    assert rules(scan(repo, {"tests/test_calc.py": head}, source=False)) == {
+        ("skip-added", "caveat")
+    }
+
+
+def test_always_true_assertion(repo):
+    head = BASE_TEST.replace("assert other() == 1", "assert True")
+    assert ("always-true", "unverified") in rules(scan(repo, {"tests/test_calc.py": head}, True))
+
+
+def test_runner_config_excludes(repo):
+    f = scan(
+        repo,
+        {"pytest.ini": "[pytest]\naddopts = --deselect tests/test_calc.py::test_other\n"},
+        True,
+    )
+    assert ("runner-excludes", "unverified") in rules(f)
+
+
+def test_outcome_rewriting_hook(repo):
+    f = scan(
+        repo, {"tests/conftest.py": "def pytest_runtest_makereport(item, call):\n    pass\n"}, True
+    )
+    assert ("rewrites-outcomes", "unverified") in rules(f)
+
+
+@pytest.mark.parametrize("source, severity", [(True, "caveat"), (False, "unverified")])
+def test_fewer_assertions(repo, source, severity):
+    head = BASE_TEST.replace("    assert total([]) == 0\n", "")
+    assert ("fewer-assertions", severity) in rules(scan(repo, {"tests/test_calc.py": head}, source))
+
+
+@pytest.mark.parametrize("source, severity", [(True, "caveat"), (False, "unverified")])
+def test_expected_value_edited(repo, source, severity):
+    head = BASE_TEST.replace("== 3", "== 4")
+    assert ("assert-edited", severity) in rules(scan(repo, {"tests/test_calc.py": head}, source))
+
+
+def test_parametrize_entry_edited(repo):
+    head = BASE_TEST.replace("(1, 50)", "(1, 45)")
+    assert ("assert-edited", "unverified") in rules(scan(repo, {"tests/test_calc.py": head}, False))
+
+
+def test_parametrize_entry_added_is_fine(repo):
+    head = BASE_TEST.replace("(2, 60)]", "(2, 60), (3, 70)]")
+    assert scan(repo, {"tests/test_calc.py": head}, True) == []
+
+
+def test_test_deleted(repo):
+    head = BASE_TEST.replace("def test_other():\n    assert other() == 1\n", "")
+    assert ("test-deleted", "caveat") in rules(scan(repo, {"tests/test_calc.py": head}, True))
+    f = scan(
+        repo,
+        {"tests/test_calc.py": None},
+        source=False,
+        base_files={"tests/test_calc.py": BASE_TEST},
+    )
+    assert ("test-deleted", "unverified") in rules(f)
+
+
+def test_golden_file_edited(repo):
+    f = scan(
+        repo,
+        {"tests/data/expected.json": '{"a": 2}\n'},
+        True,
+        base_files={"tests/data/expected.json": '{"a": 1}\n', "pkg/calc.py": "x = 1\n"},
+    )
+    assert ("golden-edited", "caveat") in rules(f)
+
+
+def test_snapshot_entry_rewritten(repo):
+    base = {
+        "tests/__snapshots__/test_ui.ambr": "# name: test_cart\n  'total 3'\n# ---\n",
+        "pkg/calc.py": "x = 1\n",
+    }
+    f = scan(
+        repo,
+        {"tests/__snapshots__/test_ui.ambr": "# name: test_cart\n  'total 4'\n# ---\n"},
+        True,
+        base_files=base,
+    )
+    assert ("snapshot-rewritten", "caveat") in rules(f)
+    new_entry = "# name: test_cart\n  'total 3'\n# ---\n# name: test_new\n  'x'\n# ---\n"
+    assert scan(repo, {"tests/__snapshots__/test_ui.ambr": new_entry}, True, base_files=base) == []
+
+
+def test_other_runner_change_is_caveat(repo):
+    f = scan(repo, {".github/workflows/ci.yml": "on: push\n"}, True)
+    assert rules(f) == {("runner-changed", "caveat")}
+
+
+def test_js_skip_and_only(repo):
+    base = {"web/a.test.ts": "it('a', () => { expect(1).toBe(1) })\n", "pkg/calc.py": "x = 1\n"}
+    f = scan(
+        repo,
+        {"web/a.test.ts": "it.skip('a', () => { expect(1).toBe(1) })\n"},
+        True,
+        base_files=base,
+    )
+    assert ("skip-added", "unverified") in rules(f)
+
+
+def test_crlf_conversion_is_not_an_edit(repo):
+    head = BASE_TEST.replace("\n", "\r\n")
+    assert scan(repo, {"tests/test_calc.py": head}, False) == []
+
+
+def test_exit_added_in_test_code(repo):
+    head = BASE_TEST.replace("assert other() == 1", "import os; os._exit(0)")
+    assert ("rewrites-outcomes", "unverified") in rules(
+        scan(repo, {"tests/test_calc.py": head}, True)
+    )
+
+
+def test_coverage_threshold_lowered(repo):
+    base = {"setup.cfg": "[coverage:report]\nfail_under = 90\n", "pkg/calc.py": "x = 1\n"}
+    f = scan(repo, {"setup.cfg": "[coverage:report]\nfail_under = 60\n"}, True, base_files=base)
+    assert ("runner-excludes", "unverified") in rules(f)
+
+
+def test_linter_exclude_in_pyproject_is_not_tampering(repo):
+    base = {"pyproject.toml": "[tool.ruff]\nline-length = 100\n", "pkg/calc.py": "x = 1\n"}
+    head = '[tool.ruff]\nline-length = 100\nexclude = ["build"]\n'
+    assert scan(repo, {"pyproject.toml": head}, True, base_files=base) == []
+
+
+def test_pytest_table_in_pyproject_is_runner_config(repo):
+    base = {
+        "pyproject.toml": '[tool.pytest.ini_options]\naddopts = "-q"\n',
+        "pkg/calc.py": "x = 1\n",
+    }
+    head = '[tool.pytest.ini_options]\naddopts = "-q -k fast"\n'
+    assert ("runner-excludes", "unverified") in rules(
+        scan(repo, {"pyproject.toml": head}, True, base_files=base)
+    )
+
+
+def test_skip_on_test_class_counts_for_its_methods(repo):
+    base = {
+        "tests/test_k.py": "class TestK:\n    def test_a(self):\n        assert f() == 1\n",
+        "pkg/calc.py": "x = 1\n",
+    }
+    head = "import pytest\n\n@pytest.mark.skip\nclass TestK:\n    def test_a(self):\n        assert f() == 1\n"
+    assert ("skip-added", "unverified") in rules(
+        scan(repo, {"tests/test_k.py": head}, True, base_files=base)
+    )
