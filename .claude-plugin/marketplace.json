@@ -1,0 +1,15 @@
+{
+  "name": "falsifiable",
+  "owner": {
+    "name": "alenjosesr"
+  },
+  "description": "falsifiable: proof that the tests an AI agent wrote fail without its change.",
+  "plugins": [
+    {
+      "name": "falsifiable",
+      "source": "./",
+      "description": "Proves the tests your agent wrote fail without its change.",
+      "version": "0.1.0"
+    }
+  ]
+}
