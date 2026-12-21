@@ -1,0 +1,37 @@
+[
+  {
+    "id": "humanize-479",
+    "repo": "https://github.com/python-humanize/humanize",
+    "pr": 479,
+    "merge_method": "squash",
+    "base": "d16e6352c9785c5ab86de0133222bd22e89b0db2",
+    "head": "318888db38ac12e5aaf3144546a11b8ebe60555d",
+    "merged_at": "2026-11-12T09:13:42Z",
+    "package": "humanize",
+    "python": "3.12",
+    "install": ["-e", ".", "freezegun"]
+  },
+  {
+    "id": "more-itertools-1338",
+    "repo": "https://github.com/more-itertools/more-itertools",
+    "pr": 1338,
+    "merge_method": "merge",
+    "base": "a4e162b0ae81863dbd06843d71966ebda6270b89",
+    "head": "745d91d9c7f01080a4aa572797846fbdd3aad25c",
+    "merged_at": "2026-12-10T21:51:33Z",
+    "package": "more_itertools",
+    "python": "3.12"
+  },
+  {
+    "id": "tenacity-660",
+    "repo": "https://github.com/jd/tenacity",
+    "pr": 660,
+    "merge_method": "squash",
+    "base": "c650fb45204635f07910948d5fc59a8c551ffdda",
+    "head": "b3c5a9f9212187aaf96353378daa9a9ebd800742",
+    "merged_at": "2026-07-29T10:39:31Z",
+    "package": "tenacity",
+    "python": "3.12",
+    "install": ["-e", ".", "tornado", "typeguard"]
+  }
+]
