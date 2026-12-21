@@ -11,18 +11,32 @@ from __future__ import annotations
 import hashlib
 import os
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
-from falsifiable import changes, gitx, worktrees
+from falsifiable import __version__, changes, gitx, worktrees
 
 
 class BaseEnvError(Exception):
     pass
 
 
-def _dep_hash(tree: Path) -> str:
+def env_key(tree: Path, cmd: list, python: str) -> str:
+    """The base's dependency files, the install command, the interpreter and this version:
+    any change to one of them makes a new environment."""
     h = hashlib.sha256()
+    real = os.path.realpath(python)
+    h.update(
+        "\0".join(
+            [
+                __version__,
+                real,
+                str(os.stat(real).st_mtime_ns) if os.path.exists(real) else "",
+                *cmd,
+            ]
+        ).encode()
+    )
     for path in sorted(Path(tree).rglob("*")):
         rel = path.relative_to(tree).as_posix()
         if "node_modules" in path.parts or "/." in "/" + rel or not path.is_file():
@@ -60,10 +74,13 @@ def ensure(
     cmd = shlex.split(command) if command else _detect(tree)
     if not cmd:
         raise BaseEnvError("no install_command is set and no lock file says how to install")
-    venv = worktrees.repo_cache(paths) / f"venv-{_dep_hash(tree)}"
+    key = env_key(tree, cmd, python)
+    venv = worktrees.repo_cache(paths) / f"venv-{key}"
     py = venv / "bin" / "python"
-    if (venv / ".falsifiable-ready").is_file() and py.exists():
+    ready = venv / ".falsifiable-ready"
+    if ready.is_file() and ready.read_text() == key and py.exists():
         return str(py)
+    shutil.rmtree(venv, ignore_errors=True)
     before = _listing(python)
     try:
         subprocess.run([python, "-m", "venv", str(venv)], check=True, capture_output=True,
@@ -85,5 +102,5 @@ def ensure(
         raise BaseEnvError(f"`{' '.join(cmd)}` failed with exit {proc.returncode}: {tail}")
     if _listing(python) != before:
         raise BaseEnvError(f"`{' '.join(cmd)}` changed your own environment; nothing was trusted")
-    (venv / ".falsifiable-ready").write_text("")
+    ready.write_text(key)
     return str(py)

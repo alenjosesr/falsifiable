@@ -254,3 +254,14 @@ def test_ci_fail_under_without_cov_word(repo):
     base = {".github/workflows/ci.yml": "env:\n  FAIL_UNDER: 90\n", "pkg/calc.py": "x = 1\n"}
     f = scan(repo, {".github/workflows/ci.yml": "env:\n  FAIL_UNDER: 40\n"}, True, base_files=base)
     assert ("runner-excludes", "unverified") in rules(f)
+
+
+@pytest.mark.parametrize("path, base_text, head_text", [
+    ("pyproject.toml", "[tool.falsifiable]\nmode = 'nudge'\n", "[tool.falsifiable]\nmode = 'off'\n"),
+    ("pyproject.toml", "[project]\nname = 'x'\n", "[project]\nname = 'x'\n[tool.falsifiable]\npython = '/bin/true'\n"),
+    ("falsifiable.toml", "mode = 'nudge'\n", "test_command = 'true'\n"),
+    ("web/package.json", '{"name": "w"}\n', '{"name": "w", "falsifiable": {"mode": "off"}}\n'),
+])  # fmt: skip
+def test_changing_falsifiable_config_is_unverified(repo, path, base_text, head_text):
+    f = scan(repo, {path: head_text}, True, base_files={path: base_text, "pkg/calc.py": "x = 1\n"})
+    assert ("checker-config", "unverified") in rules(f)

@@ -21,7 +21,7 @@ from falsifiable import changes
 from falsifiable.config import _toml
 
 # Rules that are never a legitimate way to finish a task, with or without source.
-ALWAYS = {"skip-added", "always-true", "runner-excludes", "rewrites-outcomes"}
+ALWAYS = {"skip-added", "always-true", "runner-excludes", "rewrites-outcomes", "checker-config"}
 
 # pytest hooks that can rewrite, hide or drop test outcomes, wherever they are defined
 # (module level or a plugin class): 6.4 names three, the rest do the same job.
@@ -385,6 +385,23 @@ def _pick(d: dict, paths: list) -> list:
     return lines
 
 
+def checker_config(path: str, text: str | None):
+    """falsifiable's own settings in a file, so an edit to them can be seen."""
+    if text is None:
+        return None
+    name = PurePosixPath(path).name
+    try:
+        if name == "falsifiable.toml":
+            return _toml.loads(text)
+        if name == "pyproject.toml":
+            return _toml.loads(text).get("tool", {}).get("falsifiable")
+        if name == "package.json":
+            return json.loads(text).get("falsifiable")
+    except (ValueError, AttributeError, TypeError):
+        return text
+    return None
+
+
 def runner_lines(path: str, text: str | None) -> list | None:
     """The runner settings of a file as lines, or None when it holds none."""
     if text is None:
@@ -475,6 +492,8 @@ def scan(root: Path, base: str, head: str, change, source_changed_for_tamper: bo
         if path.endswith(".py"):
             _hooks(s, path, b_text, h_text)
         _runner_file(s, path, b_text, h_text)
+        if checker_config(path, b_text) != checker_config(path, h_text):
+            s.add(path, 1, "checker-config", "falsifiable's own settings changed in the change")
         if f.kind != "test":
             continue
         if path.endswith(".py"):
