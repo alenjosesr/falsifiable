@@ -257,7 +257,7 @@ def test_ci_fail_under_without_cov_word(repo):
 
 
 @pytest.mark.parametrize("path, base_text, head_text", [
-    ("pyproject.toml", "[tool.falsifiable]\nmode = 'nudge'\n", "[tool.falsifiable]\nmode = 'off'\n"),
+    ("pyproject.toml", "[tool.falsifiable]\nmode = 'nudge'\n", "[tool.falsifiable]\ntimeout_seconds = 1\n"),
     ("pyproject.toml", "[project]\nname = 'x'\n", "[project]\nname = 'x'\n[tool.falsifiable]\npython = '/bin/true'\n"),
     ("falsifiable.toml", "mode = 'nudge'\n", "test_command = 'true'\n"),
     ("web/package.json", '{"name": "w"}\n', '{"name": "w", "falsifiable": {"mode": "off"}}\n'),
@@ -265,3 +265,14 @@ def test_ci_fail_under_without_cov_word(repo):
 def test_changing_falsifiable_config_is_unverified(repo, path, base_text, head_text):
     f = scan(repo, {path: head_text}, True, base_files={path: base_text, "pkg/calc.py": "x = 1\n"})
     assert ("checker-config", "unverified") in rules(f)
+
+
+def test_mode_change_in_config_is_only_a_caveat(repo):
+    base = {"pyproject.toml": "[tool.falsifiable]\nmode = 'nudge'\n", "pkg/calc.py": "x = 1\n"}
+    f = scan(
+        repo,
+        {"pyproject.toml": "[tool.falsifiable]\nmode = 'off'\nband = false\n"},
+        False,
+        base_files=base,
+    )
+    assert rules(f) == {("checker-mode", "caveat")}

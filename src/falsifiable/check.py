@@ -81,6 +81,9 @@ class Report:
     session_id: str | None = None
     error: str | None = None
     files: dict = field(default_factory=dict)  # kind -> count
+    declaration: dict | None = None  # the declared refactor, quoted in the receipt (6.8)
+    switches: list = field(default_factory=list)  # mode switches this session (8.1)
+    base_extra_files: int = 0  # uncommitted files the base snapshot added on top of HEAD
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -125,8 +128,15 @@ class _Check:
         rep = self.rep
         self.paths = paths = gitx.repo_paths(self.cwd)
         self.root = root = paths.toplevel
-        self.cfg = cfg = config.load(root, root)
+        # Settings come from commits, never straight from the disk: an ignored or untracked
+        # config file can't steer a check, and a changed one is a tampering finding (6.4).
+        self.cfg = cfg = config.load(root, root, commit="HEAD")
         rep.mode = (self.session and self.session.mode) or cfg.mode
+        if self.session is not None:
+            rep.switches = list(self.session.switches)
+            rep.base_extra_files = self.session.base_extra_files
+            refactors = [d for d in self.session.declarations if d.get("kind") == "refactor"]
+            rep.declaration = refactors[-1] if refactors else None
         if self.deadline is None:
             self.deadline = time.monotonic() + cfg.timeout_seconds
         why = gitx.unsupported(paths, explicit_base=bool(self.base_ref))
@@ -135,6 +145,7 @@ class _Check:
             return
         snap = snapshot.take(paths, cfg.snapshot_max_file_mb)
         self.head = rep.head_commit = snap.commit
+        self.cfg = cfg = config.load(root, root, commit=self.head)
         if snap.skipped_large:
             rep.caveats.append(f"files over the size limit were left out: {snap.skipped_large}")
         self.base, source, uncertain = self._base()
@@ -287,7 +298,7 @@ class _Check:
         if pkg.runner != "pytest":
             p.check_error = "Vitest and Jest arrive in falsifiable 0.2"
             return p
-        pcfg = config.load(self.root / pkg.path, self.root)
+        pcfg = config.load(self.root / pkg.path, self.root, commit=self.head)
         python = pytest_runner.find_python(pcfg, self.root, self.root / pkg.path)
         if not python:
             p.check_error = "no Python found: set python in [tool.falsifiable] or create .venv"

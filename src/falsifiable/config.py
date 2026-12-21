@@ -54,27 +54,53 @@ def read_toml(path: Path) -> dict:
             raise ValueError(f"{path}: {e}") from e
 
 
-def _section(folder: Path, warnings: list) -> dict:
+def _section(read, warnings: list) -> dict:
+    """Settings from one folder; ``read(name)`` gives a file's text or None."""
     out: dict = {}
-    sources = [
-        (folder / "pyproject.toml", lambda d: d.get("tool", {}).get("falsifiable", {})),
-        (folder / "falsifiable.toml", lambda d: d),
-    ]
-    for path, pick in sources:
-        if path.is_file():
+    for name, pick in (
+        ("pyproject.toml", lambda d: d.get("tool", {}).get("falsifiable", {})),
+        ("falsifiable.toml", lambda d: d),
+    ):
+        text = read(name)
+        if text is not None:
             try:
-                out.update(pick(read_toml(path)) or {})
-            except (ValueError, OSError) as e:
-                warnings.append(f"config not read: {e}")
-    pkg = folder / "package.json"
-    if pkg.is_file():
+                out.update(pick(_toml.loads(text)) or {})
+            except (_toml.TOMLDecodeError, AttributeError) as e:
+                warnings.append(f"config not read: {name}: {e}")
+    text = read("package.json")
+    if text is not None:
         try:
-            data = json.loads(pkg.read_text())
+            data = json.loads(text)
             if isinstance(data, dict) and isinstance(data.get("falsifiable"), dict):
                 out.update(data["falsifiable"])
-        except (ValueError, OSError) as e:
+        except ValueError as e:
             warnings.append(f"package.json not read: {e}")
     return out
+
+
+def _disk(folder: Path):
+    def read(name: str):
+        try:
+            return (folder / name).read_text()
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    return read
+
+
+def _commit(root: Path, commit: str, folder: Path):
+    rel = Path(folder).resolve().relative_to(Path(root).resolve()).as_posix()
+    prefix = "" if rel == "." else rel + "/"
+
+    def read(name: str):
+        from falsifiable import gitx
+
+        try:
+            return gitx.git(["show", f"{commit}:{prefix}{name}"], root)
+        except gitx.GitError:
+            return None
+
+    return read
 
 
 def _apply(cfg: Config, values: dict) -> None:
@@ -96,10 +122,17 @@ def _apply(cfg: Config, values: dict) -> None:
         setattr(cfg, key, val)
 
 
-def load(package_dir: Path, root: Path) -> Config:
-    """The config for one package: defaults, then the root's, then the package's own."""
+def load(package_dir: Path, root: Path, commit: str | None = None) -> Config:
+    """The config for one package: defaults, then the root's, then the package's own.
+
+    With ``commit``, the files are read from that commit instead of the disk, so an
+    ignored or untracked config file can't steer a check (11)."""
     cfg = Config()
-    _apply(cfg, _section(Path(root), cfg.warnings))
+
+    def reader(folder):
+        return _commit(root, commit, folder) if commit else _disk(Path(folder))
+
+    _apply(cfg, _section(reader(root), cfg.warnings))
     if Path(package_dir).resolve() != Path(root).resolve():
-        _apply(cfg, _section(Path(package_dir), cfg.warnings))
+        _apply(cfg, _section(reader(package_dir), cfg.warnings))
     return cfg

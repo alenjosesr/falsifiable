@@ -61,3 +61,15 @@ def test_float_and_int_numbers_accepted(tmp_path):
     c = config.load(tmp_path, tmp_path)
     assert c.timeout_seconds == 60.5
     assert c.cache_max_gb == 2
+
+
+def test_load_at_commit_ignores_untracked_and_ignored_files(repo):
+    from falsifiable import config
+
+    repo.write("pyproject.toml", "[tool.falsifiable]\ntimeout_seconds = 30\n")
+    repo.write(".gitignore", "falsifiable.toml\n")
+    head = repo.commit()
+    repo.write("falsifiable.toml", "timeout_seconds = 1\npython = '/bin/true'\n")
+    assert config.load(repo.root, repo.root).python == "/bin/true"
+    at = config.load(repo.root, repo.root, commit=head)
+    assert (at.timeout_seconds, at.python) == (30.0, "")

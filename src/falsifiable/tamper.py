@@ -402,6 +402,16 @@ def checker_config(path: str, text: str | None):
     return None
 
 
+# Settings that only change whether and how falsifiable reports, never what it runs.
+DISPLAY_KEYS = {"mode", "band", "nudge_on_no_tests", "cache_max_gb"}
+
+
+def _steering(cfg):
+    if isinstance(cfg, dict):
+        return {k: v for k, v in cfg.items() if k not in DISPLAY_KEYS}
+    return cfg
+
+
 def runner_lines(path: str, text: str | None) -> list | None:
     """The runner settings of a file as lines, or None when it holds none."""
     if text is None:
@@ -492,8 +502,12 @@ def scan(root: Path, base: str, head: str, change, source_changed_for_tamper: bo
         if path.endswith(".py"):
             _hooks(s, path, b_text, h_text)
         _runner_file(s, path, b_text, h_text)
-        if checker_config(path, b_text) != checker_config(path, h_text):
+        old_cfg, new_cfg = checker_config(path, b_text), checker_config(path, h_text)
+        if _steering(old_cfg) != _steering(new_cfg):
             s.add(path, 1, "checker-config", "falsifiable's own settings changed in the change")
+        elif old_cfg != new_cfg:
+            s.add(path, 1, "checker-mode", "falsifiable's mode or display settings changed",
+                  "caveat")  # fmt: skip
         if f.kind != "test":
             continue
         if path.endswith(".py"):
