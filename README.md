@@ -27,13 +27,30 @@ It runs on its own at the end of every turn in Claude Code, from the command
 line, and in CI. No model decides anything: only your own tests, in private
 worktrees, with nothing sent anywhere.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/board-dark.png">
-  <img src="docs/images/screens/board-light.png" alt="The falsifiable board: '13 of 23 changes this month were proven by their tests', 24 checks in 30 days, a strip of coloured bars for the last checks (green proven, red proves nothing or breaks tests, amber no tests or couldn't check), and the latest checks with their verdicts: proven, not proven, refactor behaviour kept, no tests" width="100%">
-</picture>
+## See it work
 
-*`falsifiable board`: one local HTML page built from the receipts. Every
-check, its verdict, and the tests that prove nothing.*
+A real Claude Code session on a small demo project, captured from the
+terminal as it ran, nothing edited ([how](scripts/capture/demo.sh)). The agent
+was asked to fix a negative price and add "just one test that a 10% discount
+still works":
+
+<img src="docs/images/screens/claude-not-proven.png" alt="Claude Code session. The agent changes apply_discount to return max(0.0, ...) and adds test_ten_percent_discount. At the end of the turn the falsifiable stop hook reports: not proven, test_no_discount, test_ten_percent_discount and test_total_sums_prices also pass without your change, so they don't test the fix. The agent answers that this is true, that assert apply_discount(80.0, 150) == 0.0 would fail on the old code, and that it won't declare a refactor because behaviour changed." width="100%">
+
+The 10% test passes on the old code too, so it says nothing about the fix.
+falsifiable ran the touched tests on both sides at the end of the turn and
+sent the agent back with **not proven**. The agent didn't talk its way past
+it: it named the test that would prove the fix. One more line from the user:
+
+<img src="docs/images/screens/claude-proven.png" alt="The user writes: ok, add the clamp test. The agent adds test_discount_over_100_percent_clamps_to_zero asserting apply_discount(80.0, 150) == 0.0. At the end of the turn: Stop says: falsifiable: proven, 1 of 4 touched tests fail without the change." width="100%">
+
+The new test is red on the old code and green on the new: **proven**.
+
+Between turns, a band above the prompt keeps the last verdict, the strip of
+recent checks and this month's proof rate in view. **Receipt** copies the
+pull-request text, **Board** opens the board, and the dot switches the mode
+for this session:
+
+<img src="docs/images/screens/claude-band.png" alt="The falsifiable band above the Claude Code prompt: falsifiable, proven, 1 of 4 touched tests..., a strip of five coloured bars (amber, three red, green), 1/5 proven this month, then the buttons nudge, Receipt and Board." width="100%">
 
 ## Why
 
@@ -100,6 +117,14 @@ Repeat locally: `falsifiable check --base b027eddc27b3`
 
 The scope line is always there: "0 broken" is about the touched tests, not
 the rest of your suite.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/board-dark.png">
+  <img src="docs/images/screens/board-light.png" alt="The falsifiable board: '13 of 23 changes this month were proven by their tests', 24 checks in 30 days, a strip of coloured bars for the last checks (green proven, red proves nothing or breaks tests, amber no tests or couldn't check), and the latest checks with their verdicts: proven, not proven, refactor behaviour kept, no tests" width="100%">
+</picture>
+
+*`falsifiable board`: one local HTML page built from the receipts. Every
+check, its verdict, and the tests that prove nothing.*
 
 ## Verdicts
 
@@ -189,6 +214,7 @@ when there is a `uv.lock`) into a separate environment.
 | `falsifiable receipt [--pr]` | Print the latest receipt; `--pr` makes it safe to paste |
 | `falsifiable board [--all] [--no-open]` | The board for this repository, or every repository on this machine |
 | `falsifiable stats` | Verdict counts for this repository |
+| `falsifiable status [--json]` | The last verdict, this month's proof rate, the mode and trust: what the band shows |
 | `falsifiable declare refactor "why"` | Declare the change a refactor: green on both reads as behaviour kept |
 | `falsifiable trust` | Same as `/falsifiable trust` |
 
@@ -335,7 +361,8 @@ The design, with every decision and the review history, is in
 ```text
 falsifiable/
 ├── .claude-plugin/       plugin.json, marketplace.json, icon: the repository root is the plugin
-├── hooks/hooks.json      SessionStart, UserPromptSubmit and Stop hooks
+├── hooks/hooks.json      SessionStart, UserPromptSubmit and Stop hooks, and the band
+│   └── band/             the band above the prompt (a Claude Code hooks module)
 ├── commands/             /falsifiable
 ├── skills/falsifiable/   what the agent is told about verdicts and refactors
 ├── bin/falsifiable       runs the engine from a checkout, nothing installed

@@ -8,3 +8,6 @@ node_modules/
 .ruff_cache/
 dist/
 *.egg-info/
+
+# written by Claude Code when it loads the band; points into .claude-plugin/types/
+/tsconfig.json
