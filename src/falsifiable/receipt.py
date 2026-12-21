@@ -45,7 +45,7 @@ def _code(text) -> str:
 
 
 def _cut(text) -> str:
-    text = re.sub(r"\s+", " ", str(text or "")).replace("|", "/")
+    text = re.sub(r"\s+", " ", str(text or "")).replace("|", "/").replace("`", "'")
     return text if len(text) <= MAX_MESSAGE else text[: MAX_MESSAGE - 1] + "…"
 
 

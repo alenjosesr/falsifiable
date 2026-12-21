@@ -289,3 +289,19 @@ def test_weakening_the_mode_is_unverified(repo, before, after, severity):
     base = {"falsifiable.toml": before + "\n", "pkg/calc.py": "x = 1\n"}
     f = scan(repo, {"falsifiable.toml": after + "\n"}, True, base_files=base)
     assert {x.severity for x in f if x.rule.startswith("checker")} == {severity}
+
+
+def test_effective_mode_weakened_by_a_new_file(repo):
+    base = {"pyproject.toml": "[tool.falsifiable]\nmode = 'strict'\n", "pkg/calc.py": "x = 1\n"}
+    f = scan(repo, {"falsifiable.toml": "mode = 'nudge'\n"}, True, base_files=base)
+    assert ("checker-config", "unverified") in rules(f)
+
+
+def test_identical_config_moved_between_files_is_fine(repo):
+    base = {
+        "pyproject.toml": "[project]\nname = 'x'\n[tool.falsifiable]\ntimeout_seconds = 60\n",
+        "pkg/calc.py": "x = 1\n",
+    }
+    f = scan(repo, {"pyproject.toml": "[project]\nname = 'x'\n", "falsifiable.toml": "timeout_seconds = 60\n"},
+             True, base_files=base)  # fmt: skip
+    assert not [x for x in f if x.rule.startswith("checker")]

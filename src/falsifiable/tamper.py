@@ -14,7 +14,7 @@ import configparser
 import json
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
 from falsifiable import changes
@@ -506,6 +506,7 @@ def _runner_file(s: _Scan, path: str, base: str | None, head: str | None) -> Non
 def scan(root: Path, base: str, head: str, change, source_changed_for_tamper: bool) -> list:
     """Every tampering finding in the change, unverified or caveat (6.4)."""
     s = _Scan(source_changed_for_tamper)
+    config_files: list = []
     for f in change.files:
         path = f.path
         b_text = normalise(changes.show(root, base, path)) if f.status != "A" else None
@@ -515,12 +516,8 @@ def scan(root: Path, base: str, head: str, change, source_changed_for_tamper: bo
         if path.endswith(".py"):
             _hooks(s, path, b_text, h_text)
         _runner_file(s, path, b_text, h_text)
-        old_cfg, new_cfg = checker_config(path, b_text), checker_config(path, h_text)
-        if _steering(old_cfg) != _steering(new_cfg) or _weaker(old_cfg, new_cfg):
-            s.add(path, 1, "checker-config", "falsifiable's own settings changed in the change")
-        elif old_cfg != new_cfg:
-            s.add(path, 1, "checker-mode", "falsifiable's mode or display settings changed",
-                  "caveat")  # fmt: skip
+        if checker_config(path, b_text) != checker_config(path, h_text):
+            config_files.append(path)
         if f.kind != "test":
             continue
         if path.endswith(".py"):
@@ -536,4 +533,27 @@ def scan(root: Path, base: str, head: str, change, source_changed_for_tamper: bo
         elif b_text is not None:
             what = "edited" if h_text else "deleted"
             s.add(path, 1, "golden-edited", f"expected-data file {what}")
+    _checker_settings(s, root, base, head, config_files)
     return s.findings
+
+
+def _checker_settings(s: _Scan, root: Path, base: str, head: str, paths: list) -> None:
+    """Compare the settings falsifiable would use, merged as config.load merges them, at
+    base and head, for every folder whose config changed."""
+    from falsifiable import config
+
+    for path in paths:
+        folder = Path(root) / PurePosixPath(path).parent
+        old, new = (
+            {
+                k: v
+                for k, v in asdict(config.load(folder, root, commit=c)).items()
+                if k != "warnings"
+            }
+            for c in (base, head)
+        )
+        if _steering(old) != _steering(new) or _weaker(old, new):
+            s.add(path, 1, "checker-config", "falsifiable's own settings changed in the change")
+        elif old != new:
+            s.add(path, 1, "checker-mode", "falsifiable's mode or display settings changed",
+                  "caveat")  # fmt: skip

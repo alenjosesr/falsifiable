@@ -79,3 +79,9 @@ def test_write_latest_and_prune(repo):
     receipt.prune(paths, keep=3, days=90)
     assert len(list(folder.glob("*.json"))) <= 3
     assert receipt.latest(paths)["verdict"] == v.PROVEN
+
+
+def test_backticks_in_free_text_cannot_open_a_code_span():
+    pkg = check.PackageReport(".", "pytest", v.NOT_PROVEN, ["a ` <img src=x onerror=1> `"], [])
+    md = receipt.pr_safe(receipt.render_markdown(report(verdict=v.NOT_PROVEN, packages=[pkg])))
+    assert "<img" not in md
