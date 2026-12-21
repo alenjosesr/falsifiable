@@ -1,8 +1,8 @@
 [project]
 name = "falsifiable"
-version = "0.1.0"
+version = "0.1.1"
 description = "Proof that a change does what it claims: runs the tests a change touched before and after it."
-readme = "README.md"
+dynamic = ["readme"]
 license = "Apache-2.0"
 requires-python = ">=3.9"
 authors = [{ name = "Alen Joses R" }]
@@ -23,8 +23,28 @@ Homepage = "https://github.com/alenjosesr/falsifiable"
 falsifiable = "falsifiable.cli:main"
 
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling>=1.25", "hatch-fancy-pypi-readme>=24.1"]
 build-backend = "hatchling.build"
+
+# PyPI shows the README without the repository's files: point its images and
+# links at GitHub, and keep them relative in the repository itself.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(src|srcset)="(docs/[^"]+)"'
+replacement = '\1="https://raw.githubusercontent.com/alenjosesr/falsifiable/main/\2"'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = 'href="(?!https?://|#)([^"]+)"'
+replacement = 'href="https://github.com/alenjosesr/falsifiable/blob/main/\1"'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|#)([^)]+)\)'
+replacement = '](https://github.com/alenjosesr/falsifiable/blob/main/\1)'
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/falsifiable"]
