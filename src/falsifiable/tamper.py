@@ -43,9 +43,10 @@ JS_SKIP = re.compile(
     r"\b(?:(?:it|test|describe)\.(?:skip|todo|only|fails)|x(?:it|test|describe)|f(?:it|describe))\b"
 )
 JS_COND = re.compile(r"\b(?:it|test|describe)\.(?:skipIf|runIf)\b")
-JS_EXPECT = re.compile(r"\bexpect\s*\(")
+JS_EXPECT = re.compile(r"\bexpect\s*\(|(?<![\w.])assert(?:\.\w+)?\s*\(")
 JS_TRIVIAL = re.compile(
     r"expect\s*\(\s*(?:true|1|!0)\s*\)\s*\.\s*(?:toBe|toEqual|toBeTruthy)\s*\(\s*(?:true|1)?\s*\)"
+    r"|(?<![\w.])assert(?:\.ok)?\s*\(\s*(?:true|1|!0)\s*\)"
 )
 JS_SETUP = re.compile(r"setupFiles|setupFilesAfterEnv|testEnvironment|expect\.extend")
 
@@ -71,6 +72,12 @@ BROAD = {"Exception", "BaseException"}
 JS_FACT = re.compile(
     r"expect\s*\((.*?)\)\s*\.\s*(not\s*\.\s*)?(?:(?:resolves|rejects)\s*\.\s*)?(\w+)\s*\(([^()]*)"
 )
+# node:assert and chai's assert: the first argument is the subject.
+JS_ASSERT = re.compile(r"(?<![\w.])assert(?:\.(\w+))?\s*\(((?:[^(),]|\([^()]*\))*)(,?)")
+ASSERT_EXACT = {
+    "strictEqual", "deepStrictEqual", "equal", "deepEqual", "partialDeepStrictEqual", "match",
+    "sameMembers", "lengthOf",
+}  # fmt: skip
 JS_EXACT = {
     "toBe", "toEqual", "toStrictEqual", "toMatchObject", "toMatchSnapshot",
     "toMatchInlineSnapshot", "toHaveLength", "toHaveBeenCalledWith", "toHaveBeenCalledTimes",
@@ -373,6 +380,9 @@ def _js_cases(text: str | None) -> dict:
             for subject, negated, matcher, args in JS_FACT.findall(line):
                 pins = matcher in JS_EXACT or (matcher.startswith("toThrow") and args.strip())
                 cases[current][4].append((subject.strip(), int(bool(pins and not negated))))
+            for method, subject, more in JS_ASSERT.findall(line):
+                pins = method in ASSERT_EXACT or (method in ("throws", "rejects") and more)
+                cases[current][4].append((subject.strip(), int(bool(pins))))
     return cases
 
 

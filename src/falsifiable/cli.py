@@ -29,6 +29,7 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--install-base", action="store_true", help="install the base's own deps")
     c.add_argument("--base-python", metavar="PATH", help="an interpreter with the base's deps")
     c.add_argument("--json", action="store_true", help="print the report as JSON")
+    c.add_argument("--full", action="store_true", help="also run the rest of the suite on head")
 
     r = sub.add_parser("receipt", help="print the latest receipt")
     r.add_argument("--last", action="store_true", help="the latest receipt (the default)")
@@ -77,7 +78,7 @@ def cmd_check(args) -> int:
     from falsifiable import check
 
     report = check.run(Path.cwd(), base_ref=args.base, install_base=args.install_base,
-                       base_python=args.base_python)  # fmt: skip
+                       base_python=args.base_python, full=args.full)  # fmt: skip
     try:
         receipt.write(_paths(), report)
     except (gitx.NotARepo, OSError):

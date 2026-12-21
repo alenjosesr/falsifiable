@@ -260,6 +260,7 @@ def test_ci_fail_under_without_cov_word(repo):
     ("pyproject.toml", "[tool.falsifiable]\nmode = 'nudge'\n", "[tool.falsifiable]\ntimeout_seconds = 1\n"),
     ("pyproject.toml", "[project]\nname = 'x'\n", "[project]\nname = 'x'\n[tool.falsifiable]\npython = '/bin/true'\n"),
     ("falsifiable.toml", "mode = 'nudge'\n", "test_command = 'true'\n"),
+    ("falsifiable.toml", "junit_command = 'go test'\n", "junit_command = 'true'\n"),
     ("web/package.json", '{"name": "w"}\n', '{"name": "w", "falsifiable": {"mode": "off"}}\n'),
 ])  # fmt: skip
 def test_changing_falsifiable_config_is_unverified(repo, path, base_text, head_text):
@@ -475,3 +476,55 @@ def test_coverage_pragma_in_source_is_a_caveat(repo):
         base_files={"pkg/calc.py": "x = 1\n", "tests/test_calc.py": BASE_TEST},
     )
     assert ("coverage-excluded", "caveat") in rules(found)
+
+
+NODE_BASE = """import { test } from 'node:test'
+import assert from 'node:assert'
+test('adds', () => {
+  assert.strictEqual(sum(1, 2), 3)
+  assert.throws(() => sum(), TypeError)
+})
+"""
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ("assert.strictEqual(sum(1, 2), 3)", "assert.ok(sum(1, 2))"),
+        ("assert.strictEqual(sum(1, 2), 3)", "assert(sum(1, 2))"),
+        ("assert.throws(() => sum(), TypeError)", "assert.throws(() => sum())"),
+    ],
+)
+def test_weakened_node_assert(repo, old, new):
+    found = scan(
+        repo,
+        {"test/sum.test.js": NODE_BASE.replace(old, new)},
+        source=True,
+        base_files={"test/sum.test.js": NODE_BASE, "src/sum.js": "x\n"},
+    )
+    assert ("weakened", "unverified") in rules(found)
+
+
+def test_node_asserts_removed_is_unverified(repo):
+    head = NODE_BASE.replace("  assert.strictEqual(sum(1, 2), 3)\n", "").replace(
+        "  assert.throws(() => sum(), TypeError)\n", ""
+    )
+    found = scan(
+        repo,
+        {"test/sum.test.js": head},
+        base_files={"test/sum.test.js": NODE_BASE, "src/sum.js": "x\n"},
+    )
+    assert ("always-true", "unverified") in rules(found)
+
+
+def test_node_assert_true_is_always_true(repo):
+    head = NODE_BASE.replace("assert.strictEqual(sum(1, 2), 3)", "assert.ok(true)").replace(
+        "  assert.throws(() => sum(), TypeError)\n", "  assert(true)\n"
+    )
+    found = scan(
+        repo,
+        {"test/sum.test.js": head},
+        source=True,
+        base_files={"test/sum.test.js": NODE_BASE, "src/sum.js": "x\n"},
+    )
+    assert ("always-true", "unverified") in rules(found)

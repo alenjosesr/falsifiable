@@ -24,7 +24,12 @@ JS_TESTS = [
     "*.spec.ts", "*.spec.tsx", "*.spec.js", "*.spec.jsx", "*.spec.mts", "*.spec.cts",
     "__tests__/**", "*.snap", "__snapshots__/**",
 ]  # fmt: skip
-TEST_DIRS = {"tests", "test", "__tests__", "testdata", "fixtures", "__snapshots__"}
+# Test files of other runners, for junit_command projects (Go, Java, Kotlin, C#, Ruby, Elixir).
+OTHER_TESTS = [
+    "*_test.go", "*Test.java", "*Tests.java", "*Test.kt", "*Tests.kt", "*Test.cs", "*Tests.cs",
+    "*_spec.rb", "*_test.rb", "*_test.exs",
+]  # fmt: skip
+TEST_DIRS = {"tests", "test", "__tests__", "testdata", "fixtures", "__snapshots__", "spec"}
 PY_MODULE = ["test_*.py", "*_test.py"]
 JS_MODULE = re.compile(r"\.(test|spec)\.(ts|tsx|js|jsx|mts|cts)$")
 
@@ -116,7 +121,7 @@ def match(path: str, patterns: list) -> bool:
 def is_test(path: str, cfg: Config) -> bool:
     if cfg.test_patterns:
         return match(path, cfg.test_patterns)
-    if match(path, PYTEST_TESTS + JS_TESTS + cfg.extra_test_patterns):
+    if match(path, PYTEST_TESTS + JS_TESTS + OTHER_TESTS + cfg.extra_test_patterns):
         return True
     return any(part in TEST_DIRS for part in PurePosixPath(path).parts[:-1])
 

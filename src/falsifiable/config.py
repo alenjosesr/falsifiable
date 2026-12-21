@@ -31,6 +31,7 @@ class Config:
     runner: str = "auto"
     python: str = ""
     test_command: str = ""
+    junit_command: str = ""
     build_command: str = ""
     install_command: str = ""
     base_python: str = ""

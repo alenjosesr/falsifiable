@@ -104,11 +104,13 @@ def render_markdown(report) -> str:
         f"{count('proof')} behaviour proof, {count('weak proof')} weak, "
         f"{count('breaks tests')} broken, {flaky} flaky. Base {b7}, head {h7} (working tree)."
     )
-    n = len(tests)
-    lines.append(
-        f"Scope: the {n} touched test{'s' if n != 1 else ''} only; "
-        "the rest of the suite was not run."
-    )
+    n, plural = len(tests), "s" if len(tests) != 1 else ""
+    if r.get("suite"):
+        lines.append(f"Scope: the whole suite ran on head; {n} test{plural} shown.")
+    else:
+        lines.append(
+            f"Scope: the {n} touched test{plural} only; the rest of the suite was not run."
+        )
     extra = r.get("base_extra_files") or 0
     source = {"session": "the snapshot at session start", "ref": "the --base ref",
               "merge-base": "the merge base with the default branch",

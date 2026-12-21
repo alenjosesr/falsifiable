@@ -85,3 +85,9 @@ def test_backticks_in_free_text_cannot_open_a_code_span():
     pkg = check.PackageReport(".", "pytest", v.NOT_PROVEN, ["a ` <img src=x onerror=1> `"], [])
     md = receipt.pr_safe(receipt.render_markdown(report(verdict=v.NOT_PROVEN, packages=[pkg])))
     assert "<img" not in md
+
+
+def test_receipt_scope_when_the_whole_suite_ran():
+    md = receipt.render_markdown(report(suite=True))
+    assert "Scope: the whole suite ran on head; 1 test shown." in md
+    assert "was not run" not in md

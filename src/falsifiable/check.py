@@ -21,6 +21,7 @@ from falsifiable import (
     config,
     deps,
     gitx,
+    junit_runner,
     pytest_runner,
     snapshot,
     tamper,
@@ -84,6 +85,7 @@ class Report:
     declaration: dict | None = None  # the declared refactor, quoted in the receipt (6.8)
     switches: list = field(default_factory=list)  # mode switches this session (8.1)
     base_extra_files: int = 0  # uncommitted files the base snapshot added on top of HEAD
+    suite: bool = False  # the whole suite ran on head (--full or junit_command)
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -96,12 +98,18 @@ def run(
     install_base: bool = False,
     base_python: str | None = None,
     deadline: float | None = None,
+    full: bool = False,
 ) -> Report:
-    """Check the change in the repository around ``cwd``. Never raises."""
+    """Check the change in the repository around ``cwd``. Never raises.
+
+    With ``full``, the rest of each package's suite also runs on head, and a test the
+    change broke there makes the verdict **breaks tests**."""
     started = time.monotonic()
     rep = Report(session_id=getattr(session, "id", None))
     try:
-        _Check(rep, Path(cwd), base_ref, session, install_base, base_python, deadline).run()
+        chk = _Check(rep, Path(cwd), base_ref, session, install_base, base_python, deadline)
+        chk.full = full
+        chk.run()
     except gitx.NotARepo:
         rep.verdict, rep.error = v.COULDNT, "not inside a git repository"
     except Exception as e:  # noqa: BLE001 - a check must never crash its caller
@@ -121,6 +129,7 @@ class _Check:
         self.trees = None
         self.base_python = None
         self.global_error = None
+        self.full = False
 
     # --- setup ----------------------------------------------------------------------
 
@@ -272,7 +281,11 @@ class _Check:
         for d in getattr(session, "declarations", None) or []:
             if d.get("kind") == "refactor":
                 refactor, after_nudge = d.get("reason") or "refactor", bool(d.get("after_nudge"))
+        pcfg = config.load(self.root / pkg.path, self.root, commit=self.head)
         run_set = pkg.run_set
+        if pcfg.junit_command:
+            report.runner = "junit"
+            run_set = [f.path for f in pkg.tests if f.status != "D"]
         p = verdict.PackageInput(
             name=pkg.path,
             source_changed=change.source_changed,
@@ -288,28 +301,34 @@ class _Check:
         if any(f.severity == "unverified" for f in findings):
             return p  # step 1 decides; nothing needs to run
         if not run_set and change.source_changed and refactor:
-            run_set = self._refactor_tests(pkg)
+            run_set = ["."] if pcfg.junit_command else self._refactor_tests(pkg)
             p.run_set_empty, p.refactor_matched = not run_set, bool(run_set)
-        if not run_set:
+        if not run_set and not (self.full and pkg.source):
             return p
         if self.global_error:
             p.check_error = self.global_error
             return p
-        if pkg.runner != "pytest":
-            p.check_error = "Vitest and Jest arrive in falsifiable 0.2"
-            return p
-        pcfg = config.load(self.root / pkg.path, self.root, commit=self.head)
-        python = pytest_runner.find_python(pcfg, self.root, self.root / pkg.path)
-        if not python:
-            p.check_error = "no Python found: set python in [tool.falsifiable] or create .venv"
-            return p
         try:
-            self._runs(pkg, pcfg, python, run_set, p, report, proofs)
+            if pcfg.junit_command:
+                self._junit(pkg, pcfg, run_set, p, report)
+                return p
+            if pkg.runner != "pytest":
+                p.check_error = (
+                    "Vitest and Jest get their own runner in falsifiable 0.2; "
+                    "until then, set junit_command"
+                )
+                return p
+            python = pytest_runner.find_python(pcfg, self.root, self.root / pkg.path)
+            if not python:
+                p.check_error = "no Python found: set python in [tool.falsifiable] or create .venv"
+                return p
+            if run_set:
+                self._runs(pkg, pcfg, python, run_set, p, report, proofs)
+            if self.full and pkg.source:
+                self._suite(pkg, pcfg, python, run_set, p, report)
         except _Stop:
             pass
-        except TimeoutError as e:
-            p.check_error = str(e)
-        except (baseenv.BaseEnvError, worktrees.GuardError) as e:
+        except (TimeoutError, baseenv.BaseEnvError, worktrees.GuardError) as e:
             p.check_error = str(e)
         return p
 
@@ -487,6 +506,114 @@ class _Check:
         finally:
             self._prepare_base(base_tree)
 
+    def _suite(self, pkg, pcfg, python, run_set, p, report) -> None:
+        """``--full``: the rest of the suite on head. A test red twice there that passes on
+        the plain base is one the change broke; failures it already had are left out."""
+        head_tree, _ = self._trees()
+        ini = pytest_runner.write_ini(head_tree.path, pkg.path)
+        try:
+            res = self._run(head_tree.path, pkg, pcfg, python, [], "suite", ini)
+            self.rep.suite = res.has_results and not res.timed_out
+            if not self.rep.suite:
+                self.rep.caveats.append(
+                    f"the rest of the suite didn't run: {_message(res.start_error)}"
+                )
+                return
+            touched = set(run_set)
+            red = {
+                tid: o for tid, o in _outcomes(res, set()).items()
+                if o.failed and _join(pkg.path, tid.split("::")[0]) not in touched
+            }  # fmt: skip
+            if not red:
+                return
+            files = sorted({_join(pkg.path, tid.split("::")[0]) for tid in red})
+            again = _outcomes(
+                self._run(head_tree.path, pkg, pcfg, python, files, "suite-rerun", ini), set()
+            )
+            ctx = self._kind_context(run_set)
+            cases = []
+            for tid, o in sorted(red.items()):
+                if tid in again and again[tid].failed:
+                    o.kind = c.failure_kind(o.record, ctx, o.phase, "head")
+                    cases.append(
+                        c.TestCase(tid, _join(pkg.path, tid.split("::")[0]), False, None, o)
+                    )
+            self._plain_base(pkg, pcfg, python, ini, cases, ctx, p)
+            for t in cases:
+                cls, row = c.classify(t, p.deps_changed_no_own, False)
+                if cls == c.BREAKS:
+                    p.tests.append(verdict.ClassifiedTest(t.id, cls, _short(t)))
+                    report.tests.append(_test_report(t, cls, row))
+        finally:
+            ini.unlink(missing_ok=True)
+
+    def _junit(self, pkg, pcfg, run_set, p, report) -> None:
+        """Any runner, through JUnit XML: the whole suite on head and base (6.5 by report)."""
+        head_tree, base_tree = self._trees()
+
+        def go(tree, label):
+            if self._left() < 1:
+                p.check_error = f"the time limit passed before the {label} run"
+                raise _Stop
+            res = junit_runner.run(tree.path, pkg.path, pcfg.junit_command, self._left(), label)
+            if res.timed_out:
+                p.check_error = f"the time limit passed during the {label} run"
+                raise _Stop
+            return res
+
+        head = go(head_tree, "head")
+        self.rep.suite = bool(head.cases)
+        if not head.cases:
+            p.check_error = "the test command wrote no JUnit report to {junit}"
+            report.reasons.append(head.output_tail.strip()[-300:] or "no output")
+            raise _Stop
+        base = None
+        if self.change.source_changed:
+            base = go(base_tree, "base")
+            if not base.cases:
+                p.base_error = True
+                report.reasons.append(
+                    "no JUnit report on the base: " + base.output_tail.strip()[-300:]
+                )
+                raise _Stop
+        touched = set(run_set)
+        cases = [
+            c.TestCase(tid, h.file, h.file in touched,
+                       _junit_outcome(base.cases.get(tid)) if base else None, _junit_outcome(h))
+            for tid, h in sorted(head.cases.items())
+        ]  # fmt: skip
+        proofs = [t for t in cases if t.base and t.base.failed and t.head.passed]
+        red = [t for t in cases if t.head.failed]
+        again = {}
+        if red:
+            again["head"] = go(head_tree, "head-rerun").cases
+        if proofs:
+            again["base"] = go(base_tree, "base-rerun").cases
+        for t in proofs + red:
+            for side, seen in again.items():
+                first, second = getattr(t, side), seen.get(t.id)
+                if first is not None and (
+                    second is None or (second.outcome == "passed") != first.passed
+                ):
+                    t.flaky = True
+        unexplained = [t for t in red if not t.changed and not t.flaky]
+        if unexplained:  # new tests are missing from the plain base; old ones show what it did
+            worktrees.reset(self.paths, base_tree, self.base)
+            worktrees.overlay(self.root, base_tree, self.cfg.overlay)
+            try:
+                plain = go(base_tree, "plain-base").cases
+            finally:
+                self._prepare_base(base_tree)
+            for t in unexplained:
+                t.plain_base = _junit_outcome(plain.get(t.id))
+                t.changed = t.id not in plain
+        for t in cases:
+            cls, row = c.classify(t, p.deps_changed_no_own, base is not None)
+            p.tests.append(verdict.ClassifiedTest(t.id, cls, _short(t)))
+            if cls != c.GREEN or t.changed:
+                report.tests.append(_test_report(t, cls, row))
+        p.run_set_has_changed = any(t.changed for t in cases)
+
     # --- trees ----------------------------------------------------------------------
 
     def _trees(self):
@@ -620,6 +747,12 @@ class _Check:
 
 
 # --- helpers --------------------------------------------------------------------------
+
+
+def _junit_outcome(case) -> c.Outcome | None:
+    if case is None:
+        return None
+    return c.Outcome(case.outcome, "call", case.kind, case.message)
 
 
 def _join(pkg: str, rel: str) -> str:

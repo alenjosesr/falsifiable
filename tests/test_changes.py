@@ -176,3 +176,13 @@ def test_pytest_and_linter_tables_in_pyproject(repo):
     head = repo.commit()
     ch = changes.analyze(repo.root, base, head, config.Config())
     assert [f.kind for f in ch.files] == ["runner"]
+
+
+def test_other_languages_test_files_are_tests():
+    cfg = config.Config()
+    for path in [
+        "calc/calc_test.go", "src/test/java/CalcTest.java", "spec/calc_spec.rb",
+        "lib/calc_spec.rb", "Calc.Tests/CalcTests.cs", "test/calc_test.exs",
+    ]:  # fmt: skip
+        assert changes.is_test(path, cfg), path
+    assert not changes.is_test("calc/calc.go", cfg)
