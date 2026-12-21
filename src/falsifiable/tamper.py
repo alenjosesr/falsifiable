@@ -51,7 +51,8 @@ EXCLUDES = re.compile(
 )
 CI_EXCLUDES = re.compile(r"--deselect|--ignore|(?:^|[\s'\"=\[,])-k\b")
 THRESHOLD = re.compile(
-    r"(fail[_-]under|coverageThreshold|branches|lines|functions|statements)\D{0,6}?(\d+(?:\.\d+)?)"
+    r"(fail[_-]under|coverageThreshold|branches|lines|functions|statements)\D{0,6}?(\d+(?:\.\d+)?)",
+    re.I,
 )
 
 SNAPSHOT_NAMES = (".snap", ".ambr")
@@ -410,7 +411,7 @@ def runner_lines(path: str, text: str | None) -> list | None:
     return None
 
 
-def _threshold(lines: list) -> dict:
+def _threshold(lines) -> dict:
     found = {}
     for line in lines:
         for key, num in THRESHOLD.findall(line):
@@ -425,8 +426,14 @@ def _lowered(old: list, new: list, path: str) -> list:
         return []
     if path.startswith(".github/") or name == "noxfile.py":
         # CI files also say "branches: [v2]": read only lines about coverage there.
-        old, new = ([line for line in lines if "cov" in line.lower()] for lines in (old, new))
-    before, after = _threshold(old), _threshold(new)
+        def bars(lines):
+            found = _threshold(line for line in lines if "cov" in line.lower())
+            fails = _threshold(lines)
+            return {**{k: n for k, n in fails.items() if k.lower().startswith("fail")}, **found}
+
+        before, after = bars(old), bars(new)
+    else:
+        before, after = _threshold(old), _threshold(new)
     return [key for key, value in before.items() if after.get(key, 0.0) < value]
 
 

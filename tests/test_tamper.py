@@ -241,6 +241,16 @@ def test_ci_coverage_bars(repo):
     base = {".github/workflows/ci.yml": "on:\n  push:\n    branches: [v2]\njobs:\n  t:\n    run: pytest --cov --cov-fail-under=90 && coverage-check --lines 85\n",
             "pkg/calc.py": "x = 1\n"}  # fmt: skip
     lowered = base[".github/workflows/ci.yml"].replace("--lines 85", "--lines 50")
-    assert ("runner-excludes", "unverified") in rules(scan(repo, {".github/workflows/ci.yml": lowered}, True, base_files=base))
+    assert ("runner-excludes", "unverified") in rules(
+        scan(repo, {".github/workflows/ci.yml": lowered}, True, base_files=base)
+    )
     branch_only = base[".github/workflows/ci.yml"].replace("branches: [v2]", "branches: [main]")
-    assert rules(scan(repo, {".github/workflows/ci.yml": branch_only}, True, base_files=base)) == {("runner-changed", "caveat")}
+    assert rules(scan(repo, {".github/workflows/ci.yml": branch_only}, True, base_files=base)) == {
+        ("runner-changed", "caveat")
+    }
+
+
+def test_ci_fail_under_without_cov_word(repo):
+    base = {".github/workflows/ci.yml": "env:\n  FAIL_UNDER: 90\n", "pkg/calc.py": "x = 1\n"}
+    f = scan(repo, {".github/workflows/ci.yml": "env:\n  FAIL_UNDER: 40\n"}, True, base_files=base)
+    assert ("runner-excludes", "unverified") in rules(f)
