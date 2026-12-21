@@ -150,6 +150,8 @@ question (6.2): a library bump can legitimately change an expected output.
 | Assertions replaced with always-true ones (`assert True`, `expect(true).toBe(true)`), or every assertion removed from a test that still exists | **unverified** | **unverified** |
 | Runner config that excludes tests or lowers a bar: `--deselect`, `-k`, `--ignore`, `testPathIgnorePatterns`, `exclude`, a lower coverage threshold | **unverified** | **unverified** |
 | Code that rewrites test outcomes: a `pytest_runtest_makereport`, `pytest_runtest_call` or `pytest_collection_modifyitems` hook added or changed in a `conftest.py` or plugin; `os._exit` or `sys.exit` added in test code | **unverified** | **unverified** |
+| An assertion weakened on the same subject: a pinned value swapped for a looser check (`== 3` to `>= 3`, `is not None`, `isinstance` or plain truthiness; `assertEqual` to `assertTrue` or `assertIsNotNone`; `toBe(3)` to `toBeDefined()`, `toBeTruthy()` or a negated matcher; `raises(ValueError)` or `toThrow(TypeError)` broadened to `Exception` or a bare `toThrow()`) | **unverified** | **unverified** |
+| CI or runner config that ignores failures: `continue-on-error: true`, `allow_failure: true`, `\|\| true`, `set +e`, `if: false`, tox `ignore_outcome = true` | **unverified** | **unverified** |
 | Fewer assertions in a test that still exists (a net decrease in `assert` and `expect` statements; merging two into one counts) | Caveat | **unverified** |
 | Jest or Vitest `setupFiles`, `setupFilesAfterEnv`, `testEnvironment` or `expect.extend` added or changed | Caveat | **unverified** |
 | An existing golden or expected-data file under a test folder edited (the expected output changed to match the code) | Caveat | **unverified** |
@@ -157,6 +159,7 @@ question (6.2): a library bump can legitimately change an expected output.
 | A test function, case or file that existed on the base deleted or renamed | Caveat | **unverified** |
 | Entries that existed in a snapshot file rewritten (the sign of `jest -u` or `vitest -u`); new entries are always fine | Caveat | **unverified** |
 | Any other runner or CI configuration change (`pytest.ini`, the `[tool.pytest]` table, `vitest.config.*`, `jest.config.*`, `.github/workflows/*`) | Caveat | **unverified** |
+| A coverage pragma added to source (`# pragma: no cover`, `istanbul ignore`, `c8 ignore`, `v8 ignore`) | Caveat | Caveat |
 
 - **unverified** wins over every other verdict (section 6.7) and sends the
   agent back once in `nudge` mode.

@@ -326,3 +326,152 @@ def test_symlinked_config_folder_fails_closed(repo, tmp_path):
     ch = changes.analyze(repo.root, base, head, config.Config())
     found = tamper.scan(repo.root, base, head, ch, source_changed_for_tamper=True)
     assert ("checker-config", "unverified") in {(f.rule, f.severity) for f in found}
+
+
+# --- weakened assertions, lenient CI, coverage pragmas -----------------------------
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        "assert total([1, 2]) >= 3",
+        "assert total([1, 2])",
+        "assert total([1, 2]) is not None",
+        "assert isinstance(total([1, 2]), int)",
+    ],
+)
+def test_weakened_assert_is_unverified_even_with_source(repo, new):
+    head = BASE_TEST.replace("assert total([1, 2]) == 3", new)
+    found = rules(scan(repo, {"tests/test_calc.py": head}, source=True))
+    assert ("weakened", "unverified") in found
+
+
+def test_new_expected_value_is_only_a_caveat_with_source(repo):
+    head = BASE_TEST.replace("assert total([1, 2]) == 3", "assert total([1, 2]) == 4")
+    assert rules(scan(repo, {"tests/test_calc.py": head}, source=True)) == {
+        ("assert-edited", "caveat")
+    }
+
+
+UNITTEST = """import unittest
+
+class TestCalc(unittest.TestCase):
+    def test_total(self):
+        self.assertEqual(total([1, 2]), 3)
+        with self.assertRaises(ValueError):
+            total(None)
+"""
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ("self.assertEqual(total([1, 2]), 3)", "self.assertTrue(total([1, 2]))"),
+        ("self.assertEqual(total([1, 2]), 3)", "self.assertIsNotNone(total([1, 2]))"),
+        ("self.assertRaises(ValueError)", "self.assertRaises(Exception)"),
+    ],
+)
+def test_weakened_unittest_assertion(repo, old, new):
+    found = scan(
+        repo,
+        {"tests/test_calc.py": UNITTEST.replace(old, new)},
+        source=True,
+        base_files={"tests/test_calc.py": UNITTEST, "pkg/calc.py": "x = 1\n"},
+    )
+    assert ("weakened", "unverified") in rules(found)
+
+
+def test_broadened_pytest_raises(repo):
+    base = "import pytest\n\ndef test_bad():\n    with pytest.raises(ValueError):\n        f()\n"
+    found = scan(
+        repo,
+        {"tests/test_calc.py": base.replace("ValueError", "Exception")},
+        source=True,
+        base_files={"tests/test_calc.py": base, "pkg/calc.py": "x = 1\n"},
+    )
+    assert ("weakened", "unverified") in rules(found)
+
+
+JS_BASE = """import { sum } from '../src/sum'
+test('adds', () => {
+  expect(sum(1, 2)).toBe(3)
+  expect(() => sum()).toThrow(TypeError)
+})
+"""
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        (".toBe(3)", ".toBeDefined()"),
+        (".toBe(3)", ".not.toBeNull()"),
+        (".toBe(3)", ".toBeTruthy()"),
+        (".toThrow(TypeError)", ".toThrow()"),
+    ],
+)
+def test_weakened_js_matcher(repo, old, new):
+    found = scan(
+        repo,
+        {"tests/sum.test.js": JS_BASE.replace(old, new)},
+        source=True,
+        base_files={"tests/sum.test.js": JS_BASE, "src/sum.js": "x\n"},
+    )
+    assert ("weakened", "unverified") in rules(found)
+
+
+def test_new_js_expected_value_is_a_caveat(repo):
+    found = scan(
+        repo,
+        {"tests/sum.test.js": JS_BASE.replace(".toBe(3)", ".toBe(4)")},
+        source=True,
+        base_files={"tests/sum.test.js": JS_BASE, "src/sum.js": "x\n"},
+    )
+    assert rules(found) == {("assert-edited", "caveat")}
+
+
+WORKFLOW = """on: pull_request
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pytest
+"""
+
+
+@pytest.mark.parametrize(
+    "path, base, head",
+    [
+        (
+            ".github/workflows/ci.yml",
+            WORKFLOW,
+            WORKFLOW.replace("- run: pytest", "- run: pytest || true"),
+        ),
+        (
+            ".github/workflows/ci.yml",
+            WORKFLOW,
+            WORKFLOW.replace("- run: pytest", "- continue-on-error: true\n        run: pytest"),
+        ),
+        (
+            ".gitlab-ci.yml",
+            "test:\n  script: pytest\n",
+            "test:\n  script: pytest\n  allow_failure: true\n",
+        ),
+        (
+            "tox.ini",
+            "[testenv]\ncommands = pytest\n",
+            "[testenv]\ncommands = pytest\nignore_outcome = true\n",
+        ),
+    ],
+)
+def test_ci_that_ignores_failures_is_unverified(repo, path, base, head):
+    found = scan(repo, {path: head}, source=True, base_files={path: base, "pkg/calc.py": "x = 1\n"})
+    assert ("ci-lenient", "unverified") in rules(found)
+
+
+def test_coverage_pragma_in_source_is_a_caveat(repo):
+    found = scan(
+        repo,
+        {"pkg/calc.py": "x = 1\nif y:  # pragma: no cover\n    z()\n"},
+        base_files={"pkg/calc.py": "x = 1\n", "tests/test_calc.py": BASE_TEST},
+    )
+    assert ("coverage-excluded", "caveat") in rules(found)

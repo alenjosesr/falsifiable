@@ -21,7 +21,10 @@ from falsifiable import changes
 from falsifiable.config import _toml
 
 # Rules that are never a legitimate way to finish a task, with or without source.
-ALWAYS = {"skip-added", "always-true", "runner-excludes", "rewrites-outcomes", "checker-config"}
+ALWAYS = {
+    "skip-added", "always-true", "weakened", "runner-excludes", "ci-lenient", "rewrites-outcomes",
+    "checker-config",
+}  # fmt: skip
 
 # pytest hooks that can rewrite, hide or drop test outcomes, wherever they are defined
 # (module level or a plugin class): 6.4 names three, the rest do the same job.
@@ -54,6 +57,30 @@ THRESHOLD = re.compile(
     r"(fail[_-]under|coverageThreshold|branches|lines|functions|statements)\D{0,6}?(\d+(?:\.\d+)?)",
     re.I,
 )
+
+# An assertion pins a value (strength 1) or only checks that one exists, is close, or is
+# of a type (strength 0). Swapping a pin for a check on the same subject is weakening.
+EXACT_CALLS = {
+    "assertEqual", "assertEquals", "assertIs", "assertListEqual", "assertDictEqual",
+    "assertTupleEqual", "assertSetEqual", "assertSequenceEqual", "assertMultiLineEqual",
+    "assertCountEqual", "assertAlmostEqual", "assert_equal", "assert_array_equal",
+    "assert_frame_equal", "assert_series_equal",
+}  # fmt: skip
+RAISES = {"raises", "assertRaises", "assertRaisesRegex"}
+BROAD = {"Exception", "BaseException"}
+JS_FACT = re.compile(
+    r"expect\s*\((.*?)\)\s*\.\s*(not\s*\.\s*)?(?:(?:resolves|rejects)\s*\.\s*)?(\w+)\s*\(([^()]*)"
+)
+JS_EXACT = {
+    "toBe", "toEqual", "toStrictEqual", "toMatchObject", "toMatchSnapshot",
+    "toMatchInlineSnapshot", "toHaveLength", "toHaveBeenCalledWith", "toHaveBeenCalledTimes",
+}  # fmt: skip
+LENIENT = re.compile(
+    r"continue-on-error:\s*true|allow_failure:\s*true|ignore_outcome\s*=\s*true|set \+e\b"
+    r"|\|\|\s*(?:true\b|exit\s+0\b|:(?=\s|$))|^\s*-?\s*if:\s*(?:false\b|\$\{\{\s*false)",
+    re.I,
+)
+PRAGMA = re.compile(r"pragma:\s*no\s*cover|(?:istanbul|c8|v8)\s+ignore", re.I)
 
 SNAPSHOT_NAMES = (".snap", ".ambr")
 AMBR = re.compile(r"^# name: (.+)$", re.M)
@@ -146,6 +173,33 @@ class _Test:
     trivial: int
     params: list  # ast.dump of each parametrize entry
     skip_calls: dict
+    facts: list  # (subject, strength) of each assertion
+
+
+def _fact(node):
+    """(subject, strength) of an assertion or a raises check, or None for anything else."""
+    if isinstance(node, ast.Assert):
+        test = node.test
+        if isinstance(test, ast.Compare) and len(test.ops) == 1:
+            return ast.dump(test.left), int(isinstance(test.ops[0], (ast.Eq, ast.Is)))
+        if isinstance(test, ast.Call) and _dotted(test) in ("isinstance", "bool") and test.args:
+            return ast.dump(test.args[0]), 0
+        return ast.dump(test), 0
+    if not isinstance(node, ast.Call):
+        return None
+    name = _dotted(node).rsplit(".", 1)[-1]
+    if name in RAISES:
+        exc = node.args[0] if node.args else None
+        return "raises", int(not (isinstance(exc, ast.Name) and exc.id in BROAD))
+    if name.startswith("assert") and node.args:
+        return ast.dump(node.args[0]), int(name in EXACT_CALLS)
+    return None
+
+
+def _weakened(base: list, head: list) -> bool:
+    """A pinned subject on base that head only checks loosely."""
+    lost, gained = Counter(base) - Counter(head), Counter(head) - Counter(base)
+    return any(strength and (subject, 0) in gained for subject, strength in lost)
 
 
 def _assertions(fn) -> tuple:
@@ -206,8 +260,9 @@ def _python_tests(text: str | None) -> tuple:
         markers = dict(inherited)
         markers.update({ast.dump(d): _marker(d) for d in fn.decorator_list if _marker(d)})
         real, trivial = _assertions(fn)
+        facts = [f for f in map(_fact, ast.walk(fn)) if f]
         tests[prefix + fn.name] = _Test(
-            fn.lineno, markers, real, trivial, _params(fn), _skip_calls(fn)
+            fn.lineno, markers, real, trivial, _params(fn), _skip_calls(fn), facts
         )
 
     for node in ast.walk(tree):
@@ -265,6 +320,8 @@ def _python_file(s: _Scan, path: str, base: str | None, head: str | None) -> Non
         edited = _lost(b.asserts, t.asserts) - max(0, len(b.asserts) - len(t.asserts))
         if edited > 0 and t.asserts:
             s.add(path, t.line, "assert-edited", f"assertion changed in {name}")
+        if _weakened(b.facts, t.facts):
+            s.add(path, t.line, "weakened", f"assertion weakened in {name}")
         dropped = max(0, len(b.params) - len(t.params))
         if _lost(b.params, t.params) - dropped > 0:
             s.add(path, t.line, "assert-edited", f"parametrize entry edited in {name}")
@@ -302,17 +359,20 @@ def _exits(s: _Scan, path: str, base: str | None, head: str | None) -> None:
 
 
 def _js_cases(text: str | None) -> dict:
-    """Test name -> (line, expect count, expect lines, modifiers) by text."""
+    """Test name -> (line, expect count, expect lines, modifiers, facts) by text."""
     cases: dict = {}
     current = None
     for lineno, line in enumerate((text or "").split("\n"), 1):
         m = JS_CASE.search(line)
         if m and m.group(1) != "describe":
             current = m.group(4)
-            cases[current] = [lineno, 0, [], m.group(2)]
+            cases[current] = [lineno, 0, [], m.group(2), []]
         if current and JS_EXPECT.search(line) and not JS_TRIVIAL.search(line):
             cases[current][1] += 1
             cases[current][2].append(line.strip())
+            for subject, negated, matcher, args in JS_FACT.findall(line):
+                pins = matcher in JS_EXACT or (matcher.startswith("toThrow") and args.strip())
+                cases[current][4].append((subject.strip(), int(bool(pins and not negated))))
     return cases
 
 
@@ -323,10 +383,12 @@ def _js_file(s: _Scan, path: str, base: str | None, head: str | None) -> None:
     if len(JS_COND.findall(h_text)) > len(JS_COND.findall(b_text)):
         s.add(path, 1, "skip-added", "conditional skip added", "caveat")
     old, new = _js_cases(base), _js_cases(head)
-    for name, (line, count, lines, _) in new.items():
+    for name, (line, count, lines, _, facts) in new.items():
         if name not in old:
             continue
         b_count, b_lines = old[name][1], old[name][2]
+        if _weakened(old[name][4], facts):
+            s.add(path, line, "weakened", f"expect weakened in '{name}'")
         if b_count and not count:
             s.add(path, line, "always-true", f"every real expect removed from '{name}'")
         elif count < b_count:
@@ -488,16 +550,28 @@ def _runner_file(s: _Scan, path: str, base: str | None, head: str | None) -> Non
     else:
         hits = [line for line in added if excludes.search(line)]
     lowered = _lowered(old, new, path)
+    lenient = [line for line in added if LENIENT.search(line)]
     if hits:
         s.add(path, 1, "runner-excludes", f"tests excluded: {hits[0].strip()}")
     elif lowered:
         s.add(path, 1, "runner-excludes", f"{lowered[0]} threshold lowered")
+    elif lenient:
+        s.add(path, 1, "ci-lenient", f"failures ignored: {lenient[0].strip()}")
     elif PurePosixPath(path).name == "conftest.py":
         return  # a conftest's code is judged by the hook and test-code rules
     elif any(JS_SETUP.search(line) for line in added):
         s.add(path, 1, "runner-setup", "test setup or environment changed")
     else:
         s.add(path, 1, "runner-changed", "runner or CI configuration changed")
+
+
+def _pragmas(s: _Scan, path: str, base: str | None, head: str | None) -> None:
+    before = set((base or "").split("\n"))
+    for lineno, line in enumerate((head or "").split("\n"), 1):
+        if PRAGMA.search(line) and line not in before:
+            detail = f"hidden from coverage: {line.strip()}"
+            s.add(path, lineno, "coverage-excluded", detail, "caveat")
+            return
 
 
 # --- entry point ----------------------------------------------------------------------
@@ -518,6 +592,8 @@ def scan(root: Path, base: str, head: str, change, source_changed_for_tamper: bo
         _runner_file(s, path, b_text, h_text)
         if checker_config(path, b_text) != checker_config(path, h_text):
             config_files.append(path)
+        if f.kind == "source":
+            _pragmas(s, path, b_text, h_text)
         if f.kind != "test":
             continue
         if path.endswith(".py"):

@@ -36,7 +36,7 @@ LOCK_FILES = {"uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "package-loc
               "pnpm-lock.yaml", "yarn.lock"}  # fmt: skip
 RUNNER_FILES = [
     "pytest.ini", ".coveragerc", ".github/workflows/*", "vitest.config.*", "jest.config.*",
-    "vitest.workspace.*", "noxfile.py",
+    "vitest.workspace.*", "noxfile.py", ".gitlab-ci.yml", ".circleci/*",
 ]  # fmt: skip
 INERT = [
     "*.md", "*.rst", "docs/**", "LICENSE*", "COPYING*", "NOTICE*", "AUTHORS*", "CHANGELOG*",
