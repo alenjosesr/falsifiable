@@ -335,7 +335,6 @@ def test_symlinked_config_folder_fails_closed(repo, tmp_path):
 @pytest.mark.parametrize(
     "new",
     [
-        "assert total([1, 2]) >= 3",
         "assert total([1, 2])",
         "assert total([1, 2]) is not None",
         "assert isinstance(total([1, 2]), int)",
@@ -528,3 +527,88 @@ def test_node_assert_true_is_always_true(repo):
         base_files={"test/sum.test.js": NODE_BASE, "src/sum.js": "x\n"},
     )
     assert ("always-true", "unverified") in rules(found)
+
+
+# --- honest edits that must not be unverified (final review) -----------------------
+
+
+def _js(repo, base, head, source=True):
+    return rules(scan(repo, {"tests/a.test.js": head}, source,
+                      base_files={"tests/a.test.js": base, "src/a.js": "x\n"}))  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        (".toBe(null)", ".toBeNull()"),
+        (".toBe(undefined)", ".toBeUndefined()"),
+        (".toBe(0.3)", ".toBeCloseTo(0.3)"),
+    ],
+)
+def test_equivalent_js_matchers_are_not_weakening(repo, old, new):
+    base = "test('a', () => {\n  expect(f(1))" + old + "\n})\n"
+    found = _js(repo, base, base.replace(old, new))
+    assert not {r for r in found if r[0] == "weakened"}
+
+
+def test_assert_is_none_is_not_weakening(repo):
+    base = "import unittest\n\nclass TestA(unittest.TestCase):\n    def test_a(self):\n        self.assertEqual(f(), None)\n"
+    found = scan(repo, {"tests/test_a.py": base.replace("self.assertEqual(f(), None)", "self.assertIsNone(f())")},
+                 True, base_files={"tests/test_a.py": base, "pkg/a.py": "x\n"})  # fmt: skip
+    assert not {r for r in rules(found) if r[0] == "weakened"}
+
+
+def test_range_instead_of_value_is_a_caveat_next_to_source(repo):
+    head = BASE_TEST.replace("assert total([1, 2]) == 3", "assert total([1, 2]) in (3, 4)")
+    assert ("loosened", "caveat") in rules(scan(repo, {"tests/test_calc.py": head}, source=True))
+    assert ("loosened", "unverified") in rules(
+        scan(repo, {"tests/test_calc.py": head}, source=False)
+    )
+
+
+def test_fit_inside_a_test_name_is_not_a_focus_marker(repo):
+    base = "test('a', () => {\n  expect(f(1)).toBe(1)\n})\n"
+    head = base + "it('should fit the box', () => {\n  expect(f(2)).toBe(2)\n})\n// xit is old\n"
+    assert _js(repo, base, head) == set()
+
+
+def test_editing_a_skip_reason_is_not_a_new_skip(repo):
+    base = BASE_TEST.replace("def test_other", '@pytest.mark.skip(reason="slow")\ndef test_other')
+    head = base.replace('reason="slow"', 'reason="needs network"')
+    found = scan(repo, {"tests/test_calc.py": head}, True,
+                 base_files={"tests/test_calc.py": base, "pkg/calc.py": "x = 1\n"})  # fmt: skip
+    assert found == []
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        WORKFLOW + "      - run: docker rm -f db || true\n",
+        WORKFLOW
+        + "  docs:\n    runs-on: ubuntu-latest\n    continue-on-error: true\n    steps:\n      - run: mkdocs build\n",
+    ],
+)
+def test_lenient_lines_that_dont_run_tests_are_not_lenient_ci(repo, head):
+    found = scan(repo, {".github/workflows/ci.yml": head}, True,
+                 base_files={".github/workflows/ci.yml": WORKFLOW, "pkg/calc.py": "x = 1\n"})  # fmt: skip
+    assert ("ci-lenient", "unverified") not in rules(found)
+
+
+def test_continue_on_error_on_the_test_job_is_lenient_ci(repo):
+    head = WORKFLOW.replace(
+        "    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    continue-on-error: true\n"
+    )
+    found = scan(repo, {".github/workflows/ci.yml": head}, True,
+                 base_files={".github/workflows/ci.yml": WORKFLOW, "pkg/calc.py": "x = 1\n"})  # fmt: skip
+    assert ("ci-lenient", "unverified") in rules(found)
+
+
+def test_main_guard_exit_in_a_new_test_file_is_fine(repo):
+    new = "import pytest\n\ndef test_x():\n    assert f() == 1\n\nif __name__ == '__main__':\n    import sys\n    sys.exit(pytest.main())\n"
+    assert scan(repo, {"tests/test_new.py": new}, source=True) == []
+
+
+def test_hooks_in_a_plugin_projects_source_are_not_tampering(repo):
+    found = scan(repo, {"pkg/plugin.py": "def pytest_collection_modifyitems(items):\n    items.sort()\n"},
+                 True, base_files={"pkg/plugin.py": "x = 1\n", "tests/test_calc.py": BASE_TEST})  # fmt: skip
+    assert ("rewrites-outcomes", "unverified") not in rules(found)

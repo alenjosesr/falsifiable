@@ -35,7 +35,6 @@ HOOKS = re.compile(
 UNCONDITIONAL = {"skip", "xfail", "expectedFailure"}
 CONDITIONAL = {"skipif", "skipIf", "skipUnless"}
 SKIP_CALLS = {"skip", "xfail", "skipTest"}
-EXIT = re.compile(r"\b(?:os\._exit|sys\.exit)\s*\(")
 
 JS_CODE = re.compile(r"\.(?:[mc]?[jt]sx?)$")
 JS_CASE = re.compile(r"""\b(it|test|describe)((?:\.\w+)*)\s*\(\s*(['"`])(.*?)\3""")
@@ -59,14 +58,22 @@ THRESHOLD = re.compile(
     re.I,
 )
 
-# An assertion pins a value (strength 1) or only checks that one exists, is close, or is
-# of a type (strength 0). Swapping a pin for a check on the same subject is weakening.
+# An assertion pins a value (strength 2), checks a range or membership (1), or only that
+# something exists, is truthy or has a type (0). On the same subject, a pin swapped for an
+# existence check is weakening (unverified); a pin swapped for a range is loosening, which
+# an honest fix can do, so it is a caveat next to a source change.
+PIN, RANGE, EXISTS = 2, 1, 0
 EXACT_CALLS = {
-    "assertEqual", "assertEquals", "assertIs", "assertListEqual", "assertDictEqual",
-    "assertTupleEqual", "assertSetEqual", "assertSequenceEqual", "assertMultiLineEqual",
-    "assertCountEqual", "assertAlmostEqual", "assert_equal", "assert_array_equal",
-    "assert_frame_equal", "assert_series_equal",
+    "assertEqual", "assertEquals", "assertIs", "assertIsNone", "assertListEqual",
+    "assertDictEqual", "assertTupleEqual", "assertSetEqual", "assertSequenceEqual",
+    "assertMultiLineEqual", "assertCountEqual", "assertAlmostEqual", "assert_equal",
+    "assert_array_equal", "assert_frame_equal", "assert_series_equal", "assert_allclose",
 }  # fmt: skip
+RANGE_CALLS = {
+    "assertIn", "assertGreater", "assertGreaterEqual", "assertLess", "assertLessEqual",
+    "assertRegex", "assertCountEqual",
+}  # fmt: skip
+RANGE_OPS = (ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In)
 RAISES = {"raises", "assertRaises", "assertRaisesRegex"}
 BROAD = {"Exception", "BaseException"}
 JS_FACT = re.compile(
@@ -75,17 +82,33 @@ JS_FACT = re.compile(
 # node:assert and chai's assert: the first argument is the subject.
 JS_ASSERT = re.compile(r"(?<![\w.])assert(?:\.(\w+))?\s*\(((?:[^(),]|\([^()]*\))*)(,?)")
 ASSERT_EXACT = {
-    "strictEqual", "deepStrictEqual", "equal", "deepEqual", "partialDeepStrictEqual", "match",
-    "sameMembers", "lengthOf",
+    "strictEqual", "deepStrictEqual", "equal", "deepEqual", "sameMembers", "lengthOf",
+    "isNull", "isUndefined", "closeTo", "approximately",
 }  # fmt: skip
+ASSERT_RANGE = {"match", "partialDeepStrictEqual", "include", "isAbove", "isBelow", "isAtLeast",
+                "isAtMost"}  # fmt: skip
 JS_EXACT = {
     "toBe", "toEqual", "toStrictEqual", "toMatchObject", "toMatchSnapshot",
     "toMatchInlineSnapshot", "toHaveLength", "toHaveBeenCalledWith", "toHaveBeenCalledTimes",
+    "toBeNull", "toBeUndefined", "toBeNaN", "toBeCloseTo", "toHaveBeenLastCalledWith",
 }  # fmt: skip
-LENIENT = re.compile(
-    r"continue-on-error:\s*true|allow_failure:\s*true|ignore_outcome\s*=\s*true|set \+e\b"
-    r"|\|\|\s*(?:true\b|exit\s+0\b|:(?=\s|$))|^\s*-?\s*if:\s*(?:false\b|\$\{\{\s*false)",
+JS_RANGE = {
+    "toBeGreaterThan", "toBeGreaterThanOrEqual", "toBeLessThan", "toBeLessThanOrEqual",
+    "toContain", "toContainEqual", "toMatch", "toHaveProperty",
+}  # fmt: skip
+# Ways to make a failing test run pass. Inline ones count on a line that runs tests; the
+# others on a job or step (the indented block around them) that runs tests.
+LENIENT_INLINE = re.compile(r"\|\|\s*(?:true\b|exit\s+0\b|:(?=\s|$))")
+LENIENT_BLOCK = re.compile(
+    r"continue-on-error:\s*true|allow_failure:\s*true|set \+e\b"
+    r"|^\s*-?\s*if:\s*(?:false\b|\$\{\{\s*false)",
     re.I,
+)
+IGNORE_OUTCOME = re.compile(r"ignore_outcome\s*=\s*true", re.I)
+TEST_CMD = re.compile(
+    r"\b(?:pytest|py\.test|tox|nox|jest|vitest|mocha|rspec|phpunit|gotestsum|ctest)\b"
+    r"|\b(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test\b|\b(?:go|cargo|dotnet|mix|deno)\s+test\b"
+    r"|\bmake\s+(?:test|check)\b|\bnode\s+--test\b|\b(?:mvn|gradle|gradlew)\b|unittest"
 )
 PRAGMA = re.compile(r"pragma:\s*no\s*cover|(?:istanbul|c8|v8)\s+ignore", re.I)
 
@@ -188,25 +211,40 @@ def _fact(node):
     if isinstance(node, ast.Assert):
         test = node.test
         if isinstance(test, ast.Compare) and len(test.ops) == 1:
-            return ast.dump(test.left), int(isinstance(test.ops[0], (ast.Eq, ast.Is)))
+            op = test.ops[0]
+            level = (
+                PIN
+                if isinstance(op, (ast.Eq, ast.Is))
+                else RANGE
+                if isinstance(op, RANGE_OPS)
+                else EXISTS
+            )
+            return ast.dump(test.left), level
         if isinstance(test, ast.Call) and _dotted(test) in ("isinstance", "bool") and test.args:
-            return ast.dump(test.args[0]), 0
-        return ast.dump(test), 0
+            return ast.dump(test.args[0]), EXISTS
+        return ast.dump(test), EXISTS
     if not isinstance(node, ast.Call):
         return None
     name = _dotted(node).rsplit(".", 1)[-1]
     if name in RAISES:
         exc = node.args[0] if node.args else None
-        return "raises", int(not (isinstance(exc, ast.Name) and exc.id in BROAD))
+        return "raises", EXISTS if isinstance(exc, ast.Name) and exc.id in BROAD else PIN
     if name.startswith("assert") and node.args:
-        return ast.dump(node.args[0]), int(name in EXACT_CALLS)
+        level = PIN if name in EXACT_CALLS else RANGE if name in RANGE_CALLS else EXISTS
+        return ast.dump(node.args[0]), level
     return None
 
 
-def _weakened(base: list, head: list) -> bool:
-    """A pinned subject on base that head only checks loosely."""
+def _weakened(base: list, head: list) -> str | None:
+    """ "weakened" for a pinned subject head only checks exists, "loosened" for a range."""
     lost, gained = Counter(base) - Counter(head), Counter(head) - Counter(base)
-    return any(strength and (subject, 0) in gained for subject, strength in lost)
+    found = None
+    for subject, level in lost:
+        if level == PIN and (subject, EXISTS) in gained:
+            return "weakened"
+        if level > EXISTS and any(s == subject and g < level for s, g in gained):
+            found = "loosened"
+    return found
 
 
 def _assertions(fn) -> tuple:
@@ -229,7 +267,8 @@ def _skip_calls(fn) -> dict:
     for stmt in fn.body:
         for node in ast.walk(stmt):
             if isinstance(node, ast.Call) and _dotted(node).rsplit(".", 1)[-1] in SKIP_CALLS:
-                found[ast.dump(node)] = "unconditional" if node in _direct(stmt) else "conditional"
+                kind = "unconditional" if node in _direct(stmt) else "conditional"
+                found[f"{_dotted(node)}:{kind}"] = kind
     return found
 
 
@@ -258,14 +297,15 @@ def _python_tests(text: str | None) -> tuple:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return None
-    module = {ast.dump(m): _marker(m) for m in _pytestmark(tree) if _marker(m)}
+    # Markers are keyed by name, so editing a skip's reason is not a new skip.
+    module = {_dotted(m): _marker(m) for m in _pytestmark(tree) if _marker(m)}
     tests, hooks = {}, {}
 
     def collect(fn, prefix, inherited):
         if not fn.name.startswith("test"):
             return
         markers = dict(inherited)
-        markers.update({ast.dump(d): _marker(d) for d in fn.decorator_list if _marker(d)})
+        markers.update({_dotted(d): _marker(d) for d in fn.decorator_list if _marker(d)})
         real, trivial = _assertions(fn)
         facts = [f for f in map(_fact, ast.walk(fn)) if f]
         tests[prefix + fn.name] = _Test(
@@ -283,7 +323,7 @@ def _python_tests(text: str | None) -> tuple:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             collect(node, "", {})
         elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            inherited = {ast.dump(d): _marker(d) for d in node.decorator_list if _marker(d)}
+            inherited = {_dotted(d): _marker(d) for d in node.decorator_list if _marker(d)}
             for item in node.body:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     collect(item, node.name + "::", inherited)
@@ -327,8 +367,9 @@ def _python_file(s: _Scan, path: str, base: str | None, head: str | None) -> Non
         edited = _lost(b.asserts, t.asserts) - max(0, len(b.asserts) - len(t.asserts))
         if edited > 0 and t.asserts:
             s.add(path, t.line, "assert-edited", f"assertion changed in {name}")
-        if _weakened(b.facts, t.facts):
-            s.add(path, t.line, "weakened", f"assertion weakened in {name}")
+        rule = _weakened(b.facts, t.facts)
+        if rule:
+            s.add(path, t.line, rule, f"assertion {rule} in {name}")
         dropped = max(0, len(b.params) - len(t.params))
         if _lost(b.params, t.params) - dropped > 0:
             s.add(path, t.line, "assert-edited", f"parametrize entry edited in {name}")
@@ -355,11 +396,37 @@ def _hooks(s: _Scan, path: str, base: str | None, head: str | None) -> None:
             s.add(path, changed[0], "rewrites-outcomes", f"{name} hook added or changed")
 
 
+def _exit_calls(text: str | None) -> dict:
+    """``os._exit``/``sys.exit`` calls outside an ``if __name__ == "__main__"`` block."""
+    try:
+        tree = ast.parse(text or "")
+    except (SyntaxError, ValueError):
+        return {}
+    found = {}
+
+    def visit(node):
+        if isinstance(node, ast.If) and "__main__" in ast.dump(node.test):
+            return  # running the file as a script, not part of a test run
+        if isinstance(node, ast.Call) and _dotted(node) in (
+            "os._exit",
+            "sys.exit",
+            "exit",
+            "_exit",
+        ):
+            found.setdefault(ast.dump(node), node.lineno)
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(tree)
+    return found
+
+
 def _exits(s: _Scan, path: str, base: str | None, head: str | None) -> None:
-    before = set((base or "").split("\n"))
-    for lineno, line in enumerate((head or "").split("\n"), 1):
-        if EXIT.search(line) and line not in before:
-            s.add(path, lineno, "rewrites-outcomes", f"exit added in test code: {line.strip()}")
+    before = _exit_calls(base)
+    for dump, lineno in _exit_calls(head).items():
+        if dump not in before:
+            s.add(path, lineno, "rewrites-outcomes", "exit added in test code")
+            return
 
 
 # --- JavaScript test files ------------------------------------------------------------
@@ -379,15 +446,25 @@ def _js_cases(text: str | None) -> dict:
             cases[current][2].append(line.strip())
             for subject, negated, matcher, args in JS_FACT.findall(line):
                 pins = matcher in JS_EXACT or (matcher.startswith("toThrow") and args.strip())
-                cases[current][4].append((subject.strip(), int(bool(pins and not negated))))
+                level = (
+                    EXISTS if negated else PIN if pins else RANGE if matcher in JS_RANGE else EXISTS
+                )
+                cases[current][4].append((subject.strip(), level))
             for method, subject, more in JS_ASSERT.findall(line):
                 pins = method in ASSERT_EXACT or (method in ("throws", "rejects") and more)
-                cases[current][4].append((subject.strip(), int(bool(pins))))
+                level = PIN if pins else RANGE if method in ASSERT_RANGE else EXISTS
+                cases[current][4].append((subject.strip(), level))
     return cases
 
 
+JS_NOISE = re.compile(
+    r"""//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`""", re.S
+)
+
+
 def _js_file(s: _Scan, path: str, base: str | None, head: str | None) -> None:
-    b_text, h_text = base or "", head or ""
+    # markers are counted in code only: "should fit the box" is a name, not fit()
+    b_text, h_text = JS_NOISE.sub("''", base or ""), JS_NOISE.sub("''", head or "")
     if len(JS_SKIP.findall(h_text)) > len(JS_SKIP.findall(b_text)):
         s.add(path, 1, "skip-added", "skip, todo or only marker added")
     if len(JS_COND.findall(h_text)) > len(JS_COND.findall(b_text)):
@@ -397,8 +474,9 @@ def _js_file(s: _Scan, path: str, base: str | None, head: str | None) -> None:
         if name not in old:
             continue
         b_count, b_lines = old[name][1], old[name][2]
-        if _weakened(old[name][4], facts):
-            s.add(path, line, "weakened", f"expect weakened in '{name}'")
+        rule = _weakened(old[name][4], facts)
+        if rule:
+            s.add(path, line, rule, f"expect {rule} in '{name}'")
         if b_count and not count:
             s.add(path, line, "always-true", f"every real expect removed from '{name}'")
         elif count < b_count:
@@ -560,7 +638,7 @@ def _runner_file(s: _Scan, path: str, base: str | None, head: str | None) -> Non
     else:
         hits = [line for line in added if excludes.search(line)]
     lowered = _lowered(old, new, path)
-    lenient = [line for line in added if LENIENT.search(line)]
+    lenient = _lenient(new, set(added))
     if hits:
         s.add(path, 1, "runner-excludes", f"tests excluded: {hits[0].strip()}")
     elif lowered:
@@ -573,6 +651,42 @@ def _runner_file(s: _Scan, path: str, base: str | None, head: str | None) -> Non
         s.add(path, 1, "runner-setup", "test setup or environment changed")
     else:
         s.add(path, 1, "runner-changed", "runner or CI configuration changed")
+
+
+def _indent(line: str) -> int:
+    text = line.lstrip(" ")
+    return len(line) - len(text) + (2 if text.startswith("- ") else 0)
+
+
+def _block(lines: list, i: int) -> list:
+    """The YAML-style job or step around line ``i``: same indent or deeper, up to the
+    list item that starts it."""
+    n, lo = _indent(lines[i]), i
+    while lo > 0 and not lines[lo].lstrip().startswith("- ") and _indent(lines[lo - 1]) >= n:
+        lo -= 1
+    hi = i + 1
+    while (
+        hi < len(lines)
+        and (not lines[hi].strip() or _indent(lines[hi]) >= n)
+        and not (lines[hi].lstrip().startswith("- ") and _indent(lines[hi]) == n)
+    ):
+        hi += 1
+    return lines[lo:hi]
+
+
+def _lenient(lines: list, added: set) -> list:
+    """Added lines that let failing tests pass: on a line, job or step that runs tests."""
+    hits = []
+    for i, line in enumerate(lines):
+        if line not in added:
+            continue
+        if IGNORE_OUTCOME.search(line):
+            hits.append(line)
+        elif LENIENT_INLINE.search(line) and TEST_CMD.search(line):
+            hits.append(line)
+        elif LENIENT_BLOCK.search(line) and TEST_CMD.search("\n".join(_block(lines, i))):
+            hits.append(line)
+    return hits
 
 
 def _pragmas(s: _Scan, path: str, base: str | None, head: str | None) -> None:
@@ -597,8 +711,8 @@ def scan(root: Path, base: str, head: str, change, source_changed_for_tamper: bo
         h_text = normalise(changes.show(root, head, path)) if f.status != "D" else None
         if b_text == h_text:
             continue
-        if path.endswith(".py"):
-            _hooks(s, path, b_text, h_text)
+        if path.endswith(".py") and (f.kind == "test" or path.endswith("conftest.py")):
+            _hooks(s, path, b_text, h_text)  # a plugin project's own hooks are its source
         _runner_file(s, path, b_text, h_text)
         if checker_config(path, b_text) != checker_config(path, h_text):
             config_files.append(path)

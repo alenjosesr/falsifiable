@@ -1,5 +1,7 @@
 import io
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -223,3 +225,27 @@ def test_prepare_never_imports_from_the_repository(proj, monkeypatch):
     call("session-start", session_id="s1", cwd=str(proj.root))
     assert Path(seen["cwd"]).resolve() != proj.root.resolve()
     assert not (proj.root / "PWNED").exists()
+
+
+SHIM = Path(__file__).resolve().parent.parent / "bin" / "falsifiable"
+
+
+def _shim(args, version=None):
+    fake = f"sys.version_info = {version!r}; " if version else ""
+    code = (
+        f"import sys; {fake}sys.argv = ['falsifiable', *{args!r}]; "
+        f"__file__ = {str(SHIM)!r}; exec(compile(open(__file__).read(), __file__, 'exec'))"
+    )
+    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                          input="{}", timeout=60)  # fmt: skip
+
+
+def test_hook_on_old_python_never_blocks():
+    done = _shim(["hook", "stop"], version=(3, 8, 10))
+    assert done.returncode == 0
+    assert "3.9" in json.loads(done.stdout)["systemMessage"]
+
+
+def test_hook_with_bad_arguments_never_blocks():
+    done = _shim(["hook", "no-such-event"])
+    assert done.returncode == 0
