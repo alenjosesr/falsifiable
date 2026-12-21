@@ -110,3 +110,11 @@ def test_receipt_neutralises_reference_links():
     )
     md = receipt.pr_safe(receipt.render_markdown(report(verdict=v.NOT_PROVEN, packages=[pkg])))
     assert "[click][1]" not in outside_code(md) and "[1]:" not in outside_code(md)
+
+
+def test_receipt_backslashes_cant_undo_bracket_escapes():
+    pkg = check.PackageReport(".", "pytest", v.NOT_PROVEN, ["\\[x\\](https://evil.example)"], [])
+    md = receipt.pr_safe(receipt.render_markdown(report(verdict=v.NOT_PROVEN, packages=[pkg])))
+    text = outside_code(md)
+    for m in re.finditer(r"(\\*)[\[\]]", text):
+        assert len(m.group(1)) % 2 == 1, text  # every bracket escaped, none freed by a backslash
