@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Run falsifiable from a checkout or the Claude Code plugin folder, with no install."""
+import os
+import sys
+
+if sys.version_info < (3, 9):
+    sys.stderr.write("falsifiable needs Python 3.9 or newer\n")
+    sys.exit(2)
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "src"))
+
+from falsifiable.cli import main  # noqa: E402
+
+sys.exit(main())
