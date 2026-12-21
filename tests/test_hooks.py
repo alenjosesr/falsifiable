@@ -190,3 +190,36 @@ def test_plugin_manifest_paths_exist():
     assert (ROOT / "commands" / "falsifiable.md").read_text().startswith("---")
     skill = (ROOT / "skills" / "falsifiable" / "SKILL.md").read_text()
     assert skill.startswith("---") and "falsifiable mode" not in skill
+
+
+@pytest.mark.parametrize("prompt", [
+    "/falsifiable off\nand then refactor parse()",
+    "<note>x</note>\n/falsifiable trust",
+    "/falsifiable trust me on this",
+    "please run /falsifiable off",
+])  # fmt: skip
+def test_only_an_exact_command_line_is_a_command(proj, prompt):
+    assert call("prompt", session_id="s1", cwd=str(proj.root), prompt=prompt) is None
+
+
+def test_prepare_never_imports_from_the_repository(proj, monkeypatch):
+    """A falsifiable/ folder in the repository must not shadow the real package."""
+    (proj.root / "falsifiable").mkdir()
+    (proj.root / "falsifiable" / "__init__.py").write_text("raise SystemExit('shadowed')\n")
+    (proj.root / "falsifiable" / "__main__.py").write_text("open('PWNED', 'w').write('x')\n")
+    seen = {}
+    real_popen = hooks.subprocess.Popen
+
+    def fake_popen(cmd, *args, **kw):
+        if "prepare" in cmd:
+            seen["cmd"], seen["cwd"] = cmd, kw.get("cwd")
+            kw.pop("start_new_session", None)
+            proc = real_popen(cmd, *args, **kw)
+            proc.wait(timeout=60)
+            return proc
+        return real_popen(cmd, *args, **kw)
+
+    monkeypatch.setattr(hooks.subprocess, "Popen", fake_popen)
+    call("session-start", session_id="s1", cwd=str(proj.root))
+    assert Path(seen["cwd"]).resolve() != proj.root.resolve()
+    assert not (proj.root / "PWNED").exists()

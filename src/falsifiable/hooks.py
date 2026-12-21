@@ -23,8 +23,12 @@ from pathlib import Path
 from falsifiable import __version__, config, gitx, receipt, session, snapshot
 from falsifiable import verdicts as v
 
-LEADING_CONTEXT = re.compile(r"^\s*(?:<([\w-]+)[^>]*>.*?</\1>\s*)+", re.S)
-COMMAND = re.compile(r"^/(?:falsifiable:)?falsifiable(?:\s+(.*?))?\s*$", re.S)
+# Context blocks an IDE puts before the person's text (<ide_opened_file>, <ide_selection>).
+LEADING_CONTEXT = re.compile(r"^\s*(?:<(ide_\w+)\b[^>]*>.*?</\1>\s*)+", re.S)
+# Only a whole one-line command counts: the word and an optional flag, nothing else.
+COMMAND = re.compile(
+    r"^/(?:falsifiable:)?falsifiable(?:[ \t]+([a-z]+))?(?:[ \t]+(--project|--all))?[ \t]*$"
+)
 SESSION_MODES = {"off", "report", "nudge", "strict"}
 
 
@@ -80,12 +84,16 @@ def on_session_start(data: dict):
 
 def _spawn_prepare(paths, sid: str) -> None:
     """Build the base worktree in the background, in a new session, so the hook returns now."""
+    # The child runs from falsifiable's own folder, never the repository's: with
+    # ``-m``, Python imports from the working folder first, and the repository isn't
+    # trusted yet.
     src = str(Path(__file__).resolve().parents[1])
     env = gitx.clean_env({"PYTHONPATH": src})
     try:
         subprocess.Popen(
-            [sys.executable, "-m", "falsifiable", "prepare", "--session", sid],
-            cwd=paths.toplevel, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            [sys.executable, "-m", "falsifiable", "prepare", "--session", sid,
+             "--repo", str(paths.toplevel)],
+            cwd=src, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True,
         )  # fmt: skip
     except OSError:
@@ -104,7 +112,7 @@ def on_prompt(data: dict):
     m = COMMAND.match(prompt)
     if not m:
         return None
-    return _block(_command(paths, s, (m.group(1) or "").split()))
+    return _block(_command(paths, s, [x for x in m.groups() if x]))
 
 
 def _block(text: str) -> dict:

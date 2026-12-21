@@ -54,6 +54,7 @@ def _parser() -> argparse.ArgumentParser:
     h.add_argument("event", choices=["session-start", "prompt", "stop", "session-end"])
     pr = sub.add_parser("prepare", help=argparse.SUPPRESS)
     pr.add_argument("--session", required=True)
+    pr.add_argument("--repo", required=True)
     return p
 
 
@@ -204,7 +205,7 @@ def cmd_prepare(args) -> int:
     """Build the session's base worktree ahead of the first check (run detached)."""
     from falsifiable import worktrees
 
-    paths = _paths()
+    paths = gitx.repo_paths(Path(args.repo))
     s = session.load(paths, args.session)
     if s is None or not s.base_commit:
         return 1
