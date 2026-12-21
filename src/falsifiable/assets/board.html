@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<title>{title}</title>
+<style>
+:root {{
+  --bg:#0a0c0b; --surface:#0d110f; --surface-2:#121813; --grid:#ffffff08; --rule:#26302a;
+  --ink:#f2f5ec; --text:#d7dccf; --muted:#8f9b90; --accent:#b6ff4a; --on-accent:#0a0c0b;
+  --bad:#ff7a6b; --warn:#ffb547; --info:#5fe0d2; --glass:rgb(13 17 15 / .72);
+  --display:'Archivo','Helvetica Neue',Arial,sans-serif;
+  --mono:'JetBrains Mono',ui-monospace,'SF Mono',Menlo,monospace;
+}}
+@media (prefers-color-scheme: light) {{
+  :root {{ --bg:#f4f5f0; --surface:#ffffff; --surface-2:#eceee6; --grid:#0f12100b; --rule:#c8cec4;
+    --ink:#0f1210; --text:#1d231f; --muted:#4c564e; --accent:#2f6b00; --on-accent:#ffffff;
+    --bad:#b3261e; --warn:#8a5a00; --info:#00676b; --glass:rgb(255 255 255 / .78); }}
+}}
+*,*::before,*::after {{ box-sizing:border-box; }}
+body {{ margin:0; background:var(--bg); color:var(--text);
+  background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);
+  background-size:28px 28px; font:400 14px/1.65 var(--mono); -webkit-font-smoothing:antialiased; }}
+.wrap {{ width:min(100% - 2.5rem,1100px); margin:0 auto; padding:2.5rem 0 4rem; }}
+header {{ display:grid; grid-template-columns:auto 1fr; gap:1.25rem 1.5rem; align-items:center; }}
+header > svg {{ width:64px; height:64px; }}
+.brand {{ font:800 1.1rem/1 var(--display); color:var(--ink); letter-spacing:-.01em; }}
+.brand span {{ color:var(--muted); font:400 .85rem var(--mono); margin-left:.6rem; }}
+h1 {{ grid-column:1/-1; font:800 clamp(1.9rem,4.4vw,3.1rem)/1.06 var(--display); letter-spacing:-.03em;
+  color:var(--ink); margin:1.75rem 0 0; max-width:26ch; text-wrap:balance; }}
+.facts {{ grid-column:1/-1; display:flex; flex-wrap:wrap; gap:.4rem 1.4rem; list-style:none; margin:0;
+  padding:0; color:var(--muted); font-size:.85rem; }}
+.trace {{ grid-column:1/-1; margin:1.5rem 0 0; padding:1.1rem 1.25rem 1rem; background:var(--glass);
+  border:1px solid var(--rule); border-radius:16px; box-shadow:inset 0 1px 0 rgb(255 255 255 / .05); }}
+.strip {{ display:block; width:100%; height:56px; }}
+figcaption {{ display:flex; flex-wrap:wrap; gap:.3rem 1.25rem; margin-top:.8rem; color:var(--muted); font-size:.78rem; }}
+figcaption span:last-child {{ margin-left:auto; }}
+.k-good::before,.k-bad::before,.k-unsure::before {{ content:""; display:inline-block; width:.6rem; height:.6rem;
+  border-radius:2px; margin-right:.45rem; vertical-align:-.02rem; }}
+.k-good::before {{ background:var(--accent); }} .k-bad::before {{ background:var(--bad); }} .k-unsure::before {{ background:var(--warn); }}
+.m-good {{ fill:var(--accent); }} .m-bad {{ fill:var(--bad); }} .m-unsure {{ fill:var(--warn); }} .m-quiet {{ fill:var(--rule); }}
+h2 {{ font:700 1.25rem/1.2 var(--display); color:var(--ink); letter-spacing:-.015em; margin:3rem 0 1rem; }}
+.card {{ background:var(--glass); border:1px solid var(--rule); border-radius:16px;
+  box-shadow:inset 0 1px 0 rgb(255 255 255 / .05); backdrop-filter:blur(10px); }}
+.checks {{ display:grid; gap:.5rem; }}
+.check {{ background:var(--glass); border:1px solid var(--rule); border-radius:12px; backdrop-filter:blur(10px); }}
+.check[open] {{ border-color:color-mix(in srgb,var(--accent) 35%,var(--rule)); }}
+summary {{ display:grid; grid-template-columns:15rem 1fr auto auto auto; gap:1rem; align-items:center;
+  padding:.7rem 1rem; cursor:pointer; list-style:none; }}
+summary::-webkit-details-marker {{ display:none; }}
+summary:focus-visible {{ outline:2px solid var(--accent); outline-offset:2px; border-radius:12px; }}
+.pill {{ justify-self:start; padding:.1rem .6rem; border-radius:999px; font-size:.8rem; border:1px solid currentColor; white-space:nowrap; }}
+.p-good {{ color:var(--accent); }} .p-bad {{ color:var(--bad); }} .p-unsure {{ color:var(--warn); }} .p-quiet {{ color:var(--muted); }}
+.when,.n,.base,.dur,.repo {{ color:var(--muted); font-size:.82rem; white-space:nowrap; }}
+.repo {{ color:var(--info); }}
+.body {{ padding:0 1rem 1rem; border-top:1px solid var(--rule); }}
+table.tests {{ width:100%; border-collapse:collapse; margin:1rem 0; font-size:.82rem; }}
+.tests th {{ text-align:left; color:var(--muted); font-weight:400; border-bottom:1px solid var(--rule); padding:.3rem .5rem; }}
+.tests td {{ padding:.35rem .5rem; border-bottom:1px solid color-mix(in srgb,var(--rule) 55%,transparent); vertical-align:top; }}
+.tests .id {{ color:var(--ink); word-break:break-all; }} .tests .msg {{ color:var(--muted); }}
+.s-failed {{ color:var(--bad); }} .s-passed {{ color:var(--accent); }}
+.look-h {{ margin:.5rem 0 .25rem; color:var(--warn); }} .look {{ margin:0 0 1rem; padding-left:1.2rem; }}
+pre.receipt {{ background:var(--surface-2); border:1px solid var(--rule); border-radius:10px; padding:1rem;
+  overflow:auto; font-size:.78rem; line-height:1.55; color:var(--text); white-space:pre-wrap; }}
+.nothing {{ list-style:none; margin:0; padding:1rem 1.25rem; columns:2 22rem; column-gap:2rem; }}
+.nothing li {{ break-inside:avoid; padding:.2rem 0; }}
+code {{ color:var(--ink); }}
+.quiet {{ color:var(--muted); }}
+footer {{ margin-top:3rem; color:var(--muted); font-size:.78rem; }}
+@media (max-width:720px) {{
+  summary {{ grid-template-columns:1fr auto; }} .base,.n {{ display:none; }}
+}}
+@media print {{
+  body {{ background:#fff; color:#000; }} .check,.card {{ backdrop-filter:none; background:#fff; }}
+  .strip rect {{ stroke:#000; stroke-width:.5; }}
+}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header>
+{logo}
+<div class="brand">falsifiable<span>{repo}</span></div>
+<h1>{headline}</h1>
+<ul class="facts">{facts}</ul>
+{strip}
+</header>
+<h2>Latest checks</h2>
+{latest}
+<h2>Tests that prove nothing</h2>
+<div class="card">{nothing}</div>
+<footer>Built {made} from this repository's receipts. Nothing on this page loads from the network.</footer>
+</main>
+</body>
+</html>

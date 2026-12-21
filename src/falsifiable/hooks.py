@@ -168,7 +168,7 @@ def _command(paths, s, args: list) -> str:
     if word == "board":
         from falsifiable import board
 
-        path = board.write(all_repos="--all" in args)
+        path = board.write(paths, all_repos="--all" in args)
         board.open_file(path)
         return f"board written to {path}"
     return f"unknown option {word!r}; use off, report, nudge, on, trust or board"
