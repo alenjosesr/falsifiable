@@ -120,7 +120,7 @@ def approve_prompts():
             else ""
         )
         parts = [x.strip() for x in re.split(r"&&|\|\||;|\|", cmd) if x.strip()]
-        if not parts or not all(x.startswith(ALLOWED) for x in parts) or FORBIDDEN.search(cmd):
+        if not parts or not all(allowed(x) for x in parts) or FORBIDDEN.search(cmd):
             refuse(t)
         log.write("approved: " + cmd + "\n")
         send("\r")
@@ -138,14 +138,21 @@ ALLOWED = (
     "git ls-files",
     "git stash push",
     "git stash pop",
-    "cat ",
+    "cat",
     "ls",
-    "head ",
-    "tail ",
-    "grep ",
+    "head",
+    "tail",
+    "grep",
 )
-# command substitution, inline code, paths outside the project, network, deletion
-FORBIDDEN = re.compile(r"\$\(|`|<\(|\s-c\b|(?:^|[\s=<>])[/~]|\.\.|\brm\b|curl|wget|sudo|\bgit\s+-")
+# expansion and substitution, background &, inline code, paths outside the project,
+# network, deletion
+FORBIDDEN = re.compile(
+    r"\$|`|<\(|(?<![&>])&(?!&)|\s-c\b|(?:^|[\s=<>])[/~]|\.\.|\brm\b|curl|wget|sudo|\bgit\s+-"
+)
+
+
+def allowed(part):
+    return any(part == a or part.startswith(a + " ") for a in ALLOWED)
 
 
 def refuse(screen_text):
