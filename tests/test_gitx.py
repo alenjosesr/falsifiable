@@ -65,14 +65,11 @@ def test_unsupported_detects_sparse(repo):
 
 
 def test_unsupported_shallow_without_base(repo, tmp_path):
-    from helpers import Repo
-
     repo.write("a.txt", "a")
     repo.commit()
     repo.write("a.txt", "b")
     repo.commit()
     clone = tmp_path / "clone"
-    Repo.__new__(Repo)
     import subprocess
 
     subprocess.run(
