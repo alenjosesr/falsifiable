@@ -118,3 +118,27 @@ def test_evict_removes_old_trees(repo):
     worktrees.evict(paths, max_gb=5)
     assert not t.path.exists()
     assert str(t.path) not in repo.git("worktree", "list")
+
+
+def test_checks_leave_the_persons_own_worktrees_registered(repo, tmp_path):
+    import shutil
+
+    paths, base = _setup(repo)
+    theirs = tmp_path / "theirs"
+    repo.git("worktree", "add", "-q", "--detach", str(theirs), base)
+    shutil.rmtree(theirs)  # an unmounted drive, for example
+    t = worktrees.acquire(paths, base, "base")
+    old = time.time() - 8 * 86400
+    os.utime(t.path, (old, old))
+    worktrees.evict(paths, max_gb=5)
+    assert str(theirs) in repo.git("worktree", "list")
+
+
+def test_evict_removes_old_base_environments(repo):
+    paths, _ = _setup(repo)
+    venv = worktrees.repo_cache(paths) / "venv-abc"
+    (venv / "bin").mkdir(parents=True)
+    old = time.time() - 8 * 86400
+    os.utime(venv, (old, old))
+    worktrees.evict(paths, max_gb=5)
+    assert not venv.exists()

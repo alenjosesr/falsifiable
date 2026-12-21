@@ -168,7 +168,11 @@ def _marker_key(node) -> str:
     changing when is."""
     if not isinstance(node, ast.Call):
         return ast.dump(node)
-    args = [a for a in node.args if not (isinstance(a, ast.Constant) and isinstance(a.value, str))]
+    # the reason is skip(reason) and skipTest(reason), or skipIf(condition, reason)
+    reason_at = {"skip": 0, "skipTest": 0, "skipIf": 1, "skipUnless": 1}.get(
+        _dotted(node).rsplit(".", 1)[-1]
+    )
+    args = [a for i, a in enumerate(node.args) if i != reason_at]
     keywords = [k for k in node.keywords if k.arg not in ("reason", "msg")]
     return ast.dump(ast.Call(node.func, args, keywords))
 
@@ -408,7 +412,9 @@ def _hooks(s: _Scan, path: str, base: str | None, head: str | None, severity=Non
 
 def _main_guard(test) -> bool:
     """Exactly ``__name__ == "__main__"``, either way round."""
-    if not (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)):
+    if not (
+        isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)
+    ):
         return False
     sides = {ast.dump(test.left), ast.dump(test.comparators[0])}
     return sides == {ast.dump(ast.Name("__name__", ast.Load())), ast.dump(ast.Constant("__main__"))}

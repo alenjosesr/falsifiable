@@ -249,3 +249,43 @@ def test_hook_on_old_python_never_blocks():
 def test_hook_with_bad_arguments_never_blocks():
     done = _shim(["hook", "no-such-event"])
     assert done.returncode == 0
+
+
+def test_stop_keeps_the_check_inside_the_hook_budget(proj, stub):
+    set_verdict, calls = stub
+    set_verdict(v.PROVEN)
+    proj.write(
+        "pyproject.toml", "[project]\nname = 'calc'\n[tool.falsifiable]\ntimeout_seconds = 300\n"
+    )
+    proj.commit()
+    import time
+
+    started = time.monotonic()
+    stop(proj)
+    assert calls[0]["deadline"] - started <= hooks.STOP_BUDGET + 1
+    assert (
+        hooks.STOP_BUDGET + 30
+        <= json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]["Stop"][0]["hooks"][0][
+            "timeout"
+        ]
+    )
+
+
+def test_couldnt_check_is_checked_again_next_turn(proj, stub):
+    set_verdict, calls = stub
+    set_verdict(v.COULDNT)
+    data = dict(
+        session_id="s1", cwd=str(proj.root), stop_hook_active=False, last_assistant_message="ok"
+    )
+    call("stop", **data)
+    call("stop", **data)  # same tree: a timeout or a busy lock may have passed
+    assert len(calls) == 2
+
+
+def test_hook_messages_carry_no_control_characters(proj, monkeypatch):
+    def boom(data):
+        raise RuntimeError("bad \x1b]52;c;eA==\x07 name")
+
+    monkeypatch.setitem(hooks.HANDLERS, "stop", boom)
+    out = call("stop", session_id="s1", cwd=str(proj.root))
+    assert "\x1b" not in out["systemMessage"] and "\x07" not in out["systemMessage"]

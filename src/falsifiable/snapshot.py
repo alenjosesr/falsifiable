@@ -59,7 +59,9 @@ def take(paths: RepoPaths, max_file_mb: float) -> Snapshot:
     commit = gitx.git(["commit-tree", tree, *parent, "-m", "falsifiable snapshot"], root, IDENTITY)
     extra = 0
     if head:
-        extra = len(gitx.git(["diff", "--name-only", head, tree], root).splitlines())
+        extra = len(
+            gitx.git(["diff", "--name-only", "--no-ext-diff", head, tree], root).splitlines()
+        )
     return Snapshot(commit, tree, head, extra, skipped, started, reflog_length(root))
 
 

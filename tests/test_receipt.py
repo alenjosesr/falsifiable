@@ -91,3 +91,14 @@ def test_receipt_scope_when_the_whole_suite_ran():
     md = receipt.render_markdown(report(suite=True))
     assert "Scope: the whole suite ran on head; 1 test shown." in md
     assert "was not run" not in md
+
+
+def test_receipt_drops_control_characters_and_live_images():
+    t = check.TestReport("tests/test_x.py::test_\x1b]52;c;cm0gLXJmIH4=\x07x", "tests/test_x.py", "green on both", 9,
+                         True, "passed", "passed", message="![](https://evil.example/pixel) [x](https://e.example)")  # fmt: skip
+    pkg = check.PackageReport(
+        ".", "pytest", v.NOT_PROVEN, ["see ![](https://evil.example/p2)"], [t]
+    )
+    md = receipt.pr_safe(receipt.render_markdown(report(verdict=v.NOT_PROVEN, packages=[pkg])))
+    assert "\x1b" not in md and "\x07" not in md
+    assert "![](" not in outside_code(md) and "](https://" not in outside_code(md)

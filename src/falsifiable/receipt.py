@@ -37,16 +37,20 @@ WHY = {
 }
 
 
-def _code(text) -> str:
-    text = re.sub(r"\s+", " ", str(text or "")).replace("`", "'").replace("|", "/")
-    if len(text) > MAX_MESSAGE:
-        text = text[: MAX_MESSAGE - 1] + "…"
-    return f"`{text}`" if text else ""
+# Control characters from the code under test could drive a terminal (OSC 52 writes the
+# clipboard), so they never reach a receipt.
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
 def _cut(text) -> str:
-    text = re.sub(r"\s+", " ", str(text or "")).replace("|", "/").replace("`", "'")
+    text = CONTROL.sub("", str(text or ""))
+    text = re.sub(r"\s+", " ", text).replace("|", "/").replace("`", "'")
     return text if len(text) <= MAX_MESSAGE else text[: MAX_MESSAGE - 1] + "…"
+
+
+def _code(text) -> str:
+    text = _cut(text)
+    return f"`{text}`" if text else ""
 
 
 def _cell(state: str | None, message: str, failed: bool) -> str:
@@ -138,12 +142,13 @@ def render_markdown(report) -> str:
 
 
 def pr_safe(md: str) -> str:
-    """Neutralise @mentions everywhere and HTML outside code spans."""
+    """Neutralise @mentions everywhere, and HTML, images and links outside code spans."""
     parts = re.split(r"(`[^`\n]*`)", md)
     out = []
     for i, part in enumerate(parts):
         if i % 2 == 0:
             part = part.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            part = part.replace("](", "]\\(")
         out.append(part.replace("@", "@\u200b"))
     return "".join(out)
 

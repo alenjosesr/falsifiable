@@ -12,6 +12,7 @@ import configparser
 import contextlib
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -100,6 +101,45 @@ def _ini_section(path: Path, section: str) -> dict:
     return dict(cp[section]) if cp.has_section(section) else {}
 
 
+# Options of the plugins the run switches off, which pytest would reject as unknown, and
+# stepwise, which stops at the first failure.
+PLUGIN_OPTS = re.compile(
+    r"^--(?:reruns|reruns-delay|only-rerun|rerun-except|randomly-[\w-]+|sw|stepwise|sw-skip|stepwise-skip)(?:=.*)?$"
+)
+VALUE_OPTS = {"--reruns", "--reruns-delay", "--only-rerun", "--rerun-except", "--randomly-seed"}
+OFF_PLUGINS = {
+    "randomly",
+    "no:randomly",
+    "rerunfailures",
+    "no:rerunfailures",
+    "stepwise",
+    "no:stepwise",
+}
+
+
+def neutral_addopts(value: str) -> str:
+    """``addopts`` without the options of the plugins every run switches off."""
+    try:
+        tokens = shlex.split(value)
+    except ValueError:
+        return value
+    out, skip = [], False
+    for i, tok in enumerate(tokens):
+        if skip:
+            skip = False
+            continue
+        if tok == "-p" and i + 1 < len(tokens) and tokens[i + 1] in OFF_PLUGINS:
+            skip = True
+            continue
+        if tok.startswith("-p") and tok[2:] in OFF_PLUGINS:
+            continue
+        if PLUGIN_OPTS.match(tok):
+            skip = tok in VALUE_OPTS
+            continue
+        out.append(tok)
+    return " ".join(shlex.quote(t) for t in out)
+
+
 def write_ini(head_tree: Path, package: str) -> Path:
     """Write the head's pytest settings to one ini file outside both trees (6.5)."""
     settings = pytest_settings(Path(head_tree) / package)
@@ -107,6 +147,8 @@ def write_ini(head_tree: Path, package: str) -> Path:
     with os.fdopen(fd, "w") as fh:
         fh.write("[pytest]\n")
         for key, value in settings.items():
+            if key == "addopts":
+                value = neutral_addopts(" ".join(value) if isinstance(value, list) else str(value))
             fh.write(f"{key} ={_ini_value(value)}\n")
     return Path(name)
 
@@ -132,7 +174,7 @@ def has_xdist(python: str) -> bool:
     if python not in _xdist:
         code = "import importlib.util,sys;sys.exit(0 if importlib.util.find_spec('xdist') else 1)"
         try:
-            _xdist[python] = subprocess.run([python, "-c", code], timeout=30).returncode == 0
+            _xdist[python] = subprocess.run([python, "-c", code], timeout=10).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             _xdist[python] = False
     return _xdist[python]
@@ -172,7 +214,7 @@ def run(
     args = [
         "-m", "pytest", "-c", str(ini), f"--rootdir={pkg_dir}", f"--confcutdir={tree}",
         "-p", "falsifiable_reporter", "-o", f"cache_dir={work / 'cache'}",
-        "-p", "no:randomly", "-p", "no:rerunfailures",
+        "-p", "no:randomly", "-p", "no:rerunfailures", "-p", "no:stepwise",
     ]  # fmt: skip
     if has_xdist(python):
         args += ["-n", "0"]

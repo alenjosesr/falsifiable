@@ -186,3 +186,17 @@ def test_other_languages_test_files_are_tests():
     ]:  # fmt: skip
         assert changes.is_test(path, cfg), path
     assert not changes.is_test("calc/calc.go", cfg)
+
+
+def test_added_lines_ignore_an_external_diff_tool(repo):
+    import subprocess
+
+    repo.write("tests/test_a.py", "def test_a():\n    assert 1\n")
+    base = repo.commit()
+    repo.write("tests/test_a.py", "def test_a():\n    assert 1\n\n\ndef test_b():\n    assert 2\n")
+    head = repo.commit()
+    subprocess.run(["git", "-C", str(repo.root), "config", "diff.external", "true"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo.root), "config", "diff.python.textconv", "true"], check=True
+    )
+    assert changes.added_lines(repo.root, base, head, "tests/test_a.py")

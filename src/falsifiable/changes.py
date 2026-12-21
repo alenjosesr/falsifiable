@@ -299,7 +299,9 @@ def package_of(path: str, packages: dict) -> str:
 
 def analyze(root: Path, base: str, head: str, cfg: Config, deps_as_source: bool = False) -> Change:
     """Classify every file that differs between ``base`` and ``head`` (two commits)."""
-    raw = gitx.git(["diff", "--name-status", "-z", "--no-renames", base, head], root)
+    raw = gitx.git(
+        ["diff", "--name-status", "-z", "--no-renames", "--no-ext-diff", base, head], root
+    )
     files = []
     parts = raw.split("\0")
     i = 0
@@ -343,7 +345,10 @@ HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 def added_lines(root: Path, base: str, head: str, path: str) -> dict:
     """``{head line number: text}`` for every line the change adds to ``path``."""
     out: dict = {}
-    diff = gitx.git(["diff", "-U0", "--no-color", base, head, "--", path], root)
+    diff = gitx.git(
+        ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", base, head, "--", path],
+        root,
+    )
     line = 0
     for row in diff.splitlines():
         m = HUNK.match(row)

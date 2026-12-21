@@ -623,11 +623,15 @@ def test_hooks_in_a_plugin_projects_source_are_not_tampering(repo):
 )
 def test_exit_hidden_behind_a_fake_main_guard_counts(repo, tail):
     head = "import os\n" + BASE_TEST + "\n" + tail
-    assert ("rewrites-outcomes", "unverified") in rules(scan(repo, {"tests/test_calc.py": head}, True))
+    assert ("rewrites-outcomes", "unverified") in rules(
+        scan(repo, {"tests/test_calc.py": head}, True)
+    )
 
 
 def test_changing_a_skipif_condition_is_a_new_skip(repo):
-    base = BASE_TEST.replace("def test_other", '@pytest.mark.skipif(sys.platform == "win32", reason="x")\ndef test_other')
+    base = BASE_TEST.replace(
+        "def test_other", '@pytest.mark.skipif(sys.platform == "win32", reason="x")\ndef test_other'
+    )
     head = base.replace('sys.platform == "win32"', "True")
     found = scan(repo, {"tests/test_calc.py": head}, True,
                  base_files={"tests/test_calc.py": base, "pkg/calc.py": "x = 1\n"})  # fmt: skip
@@ -639,3 +643,13 @@ def test_skip_hidden_behind_a_regex_quote_is_still_seen(repo):
     head = base + "const r = /'/; it.skip('b', () => { expect(f(2)).toBe(2) })\n"
     found = _js(repo, base, head)
     assert {sev for rule, sev in found if rule == "skip-added"}
+
+
+def test_changing_a_string_skipif_condition_is_a_new_skip(repo):
+    base = BASE_TEST.replace(
+        "def test_other", "@pytest.mark.skipif(\"sys.platform == 'win32'\")\ndef test_other"
+    )
+    head = base.replace("sys.platform == 'win32'", "True")
+    found = scan(repo, {"tests/test_calc.py": head}, True,
+                 base_files={"tests/test_calc.py": base, "pkg/calc.py": "x = 1\n"})  # fmt: skip
+    assert ("skip-added", "unverified") in rules(found)

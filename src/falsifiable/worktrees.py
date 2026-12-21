@@ -86,7 +86,8 @@ def acquire(paths: RepoPaths, commit: str, role: str) -> Tree:
             return Tree(path, commit)
     except GuardError:
         shutil.rmtree(path, ignore_errors=True)
-    gitx.git(["worktree", "prune"], paths.toplevel, check=False)
+    # --force takes over a stale registration of this path; never `worktree prune`, which
+    # would drop the person's own worktrees whose folders are missing right now.
     gitx.git(["worktree", "add", "--detach", "--force", "-q", str(path), commit], paths.toplevel)
     (admin_dir(path) / MARKER).write_text(str(paths.common_dir))
     return Tree(path, commit)
@@ -174,6 +175,10 @@ def _size(path: Path) -> int:
 
 
 def remove(paths: RepoPaths, path: Path) -> None:
+    path = Path(path)
+    if path.name.startswith("venv-") and path.parent.resolve() == repo_cache(paths).resolve():
+        shutil.rmtree(path, ignore_errors=True)  # a base environment (6.5.1), not a worktree
+        return
     _guard(paths, path)
     gitx.git(["worktree", "remove", "--force", str(path)], paths.toplevel, check=False)
     shutil.rmtree(path, ignore_errors=True)
@@ -201,4 +206,3 @@ def evict(paths: RepoPaths, max_gb: float) -> None:
             with contextlib.suppress(GuardError):
                 remove(paths, p)
                 total -= sizes[p]
-    gitx.git(["worktree", "prune"], paths.toplevel, check=False)

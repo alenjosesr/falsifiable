@@ -155,3 +155,15 @@ def test_find_python_order(repo, monkeypatch, tmp_path):
     (venv / "python").write_text("")
     assert pytest_runner.find_python(config.Config(), repo.root, repo.root) == str(venv / "python")
     assert pytest_runner.find_python(config.Config(python=PY), repo.root, repo.root) == PY
+
+
+def test_plugin_options_are_taken_out_of_addopts():
+    opts = "-q --reruns 2 --reruns-delay=1 -p randomly --randomly-seed=1 --only-rerun X --sw -p no:randomly -v"
+    assert pytest_runner.neutral_addopts(opts) == "-q -v"
+
+
+def test_stepwise_in_addopts_doesnt_hide_tests(repo):
+    repo.write("pyproject.toml", '[tool.pytest.ini_options]\naddopts = "--sw"\n')
+    repo.write("tests/test_f.py", "def test_1():\n    assert 0\n\ndef test_2():\n    assert 0\n")
+    res = _run(repo, ["tests/test_f.py"])
+    assert len([t for t in _tests(res).values() if t["outcome"] == "failed"]) == 2

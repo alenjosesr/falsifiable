@@ -45,6 +45,9 @@ def main(event: str, stdin=None, stdout=None) -> int:
     except Exception as e:  # noqa: BLE001 - a hook must never fail the session
         out = {"systemMessage": f"falsifiable: couldn't check ({type(e).__name__}: {e})"[:300]}
     if out:
+        for key in ("systemMessage", "reason"):  # test names reach the terminal through these
+            if isinstance(out.get(key), str):
+                out[key] = receipt.CONTROL.sub("", out[key])
         stdout.write(json.dumps(out))
     return 0
 
@@ -189,7 +192,13 @@ def _cache_key(paths, s, python_hint: str) -> str:
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
 
+# The Stop hook's timeout in hooks.json is 150 s; the check keeps 35 s of it for the
+# snapshot, the receipt and Python's start, so the host never kills a check (7).
+STOP_BUDGET = 115.0
+
+
 def on_stop(data: dict):
+    started = time.monotonic()
     if os.environ.get("FALSIFIABLE", "").lower() == "off":
         return None
     paths = _repo(data)
@@ -208,10 +217,12 @@ def on_stop(data: dict):
         return None
     from falsifiable import check
 
-    report = check.run(paths.toplevel, session=s, deadline=time.monotonic() + cfg.timeout_seconds)
+    deadline = started + min(cfg.timeout_seconds, STOP_BUDGET)
+    report = check.run(paths.toplevel, session=s, deadline=deadline)
     receipt.write(paths, report)
     s = session.load(paths, sid) or s  # check may have recorded a fallback base
-    s.last_key = key
+    # couldn't check may have been a time limit or a busy lock: try the same tree again
+    s.last_key = key if report.verdict != v.COULDNT else ""
     nudging = set(v.NUDGE) | ({v.NO_TESTS} if cfg.nudge_on_no_tests else set())
     send_back = (
         report.verdict in nudging
