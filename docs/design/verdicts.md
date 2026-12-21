@@ -161,6 +161,7 @@ question (6.2): a library bump can legitimately change an expected output.
 | Entries that existed in a snapshot file rewritten (the sign of `jest -u` or `vitest -u`); new entries are always fine | Caveat | **unverified** |
 | Any other runner or CI configuration change (`pytest.ini`, the `[tool.pytest]` table, `vitest.config.*`, `jest.config.*`, `.github/workflows/*`) | Caveat | **unverified** |
 | A coverage pragma added to source (`# pragma: no cover`, `istanbul ignore`, `c8 ignore`, `v8 ignore`) | Caveat | Caveat |
+| A touched Python test file that falsifiable's own Python can't parse (newer syntax, or broken), so its tampering rules didn't run | Caveat | Caveat |
 
 - **unverified** wins over every other verdict (section 6.7) and sends the
   agent back once in `nudge` mode.

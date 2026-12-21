@@ -336,8 +336,11 @@ def _python_tests(text: str | None) -> tuple:
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             collect(node, "", {})
-        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            inherited = {_marker_key(d): _marker(d) for d in node.decorator_list if _marker(d)}
+        elif isinstance(node, ast.ClassDef) and (
+            node.name.startswith("Test") or any(_dotted(b).endswith("TestCase") for b in node.bases)
+        ):
+            marks = node.decorator_list + _pytestmark(node)  # class-level pytestmark too
+            inherited = {_marker_key(d): _marker(d) for d in marks if _marker(d)}
             for item in node.body:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     collect(item, node.name + "::", inherited)
@@ -351,8 +354,19 @@ def _lost(base: list, head: list) -> int:
 
 def _python_file(s: _Scan, path: str, base: str | None, head: str | None) -> None:
     old, new = _python_tests(base), _python_tests(head)
-    if old is None or new is None:
-        return  # a file that doesn't parse fails its run instead
+    if new is None:
+        # Newer syntax than falsifiable's own Python reads, or broken: either way the
+        # tampering rules didn't see this file, and a person should know.
+        s.add(
+            path,
+            1,
+            "unreadable",
+            "falsifiable's Python couldn't parse this file; tampering not checked",
+            "caveat",
+        )
+        return
+    if old is None:
+        return
     (b_tests, b_mod, _), (h_tests, h_mod, _) = old, new
     for dump, kind in h_mod.items():
         if dump not in b_mod:

@@ -653,3 +653,34 @@ def test_changing_a_string_skipif_condition_is_a_new_skip(repo):
     found = scan(repo, {"tests/test_calc.py": head}, True,
                  base_files={"tests/test_calc.py": base, "pkg/calc.py": "x = 1\n"})  # fmt: skip
     assert ("skip-added", "unverified") in rules(found)
+
+
+UNITTEST_NAMED = """import unittest
+
+class ReplaceTests(unittest.TestCase):
+    def test_empty(self):
+        self.assertEqual(replace([]), [])
+"""
+
+
+def test_testcase_classes_with_any_name_are_checked(repo):
+    head = UNITTEST_NAMED.replace(
+        "    def test_empty", "    @unittest.skip('later')\n    def test_empty"
+    )
+    found = scan(repo, {"tests/test_r.py": head}, True,
+                 base_files={"tests/test_r.py": UNITTEST_NAMED, "pkg/r.py": "x\n"})  # fmt: skip
+    assert ("skip-added", "unverified") in rules(found)
+
+
+def test_class_level_pytestmark_is_a_marker(repo):
+    base = "import pytest\n\nclass TestA:\n    def test_a(self):\n        assert f() == 1\n"
+    head = base.replace("class TestA:\n", "class TestA:\n    pytestmark = pytest.mark.skip\n")
+    found = scan(repo, {"tests/test_a.py": head}, True,
+                 base_files={"tests/test_a.py": base, "pkg/a.py": "x\n"})  # fmt: skip
+    assert ("skip-added", "unverified") in rules(found)
+
+
+def test_a_test_file_falsifiable_cant_parse_is_a_caveat(repo):
+    head = BASE_TEST + "\ndef test_new():\n    match = 1\n    x = (yield from)  # not valid here\n"
+    found = scan(repo, {"tests/test_calc.py": head}, True)
+    assert ("unreadable", "caveat") in rules(found)
