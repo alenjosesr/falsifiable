@@ -12,7 +12,7 @@ once uv has fetched the two dev tools (pytest and ruff).
 ```bash
 git clone https://github.com/alenjosesr/falsifiable
 cd falsifiable
-make test     # unit tests and end-to-end projects, about a minute and a half
+make test     # unit tests and end-to-end projects, in parallel: about 25 seconds
 make lint     # ruff check and format check
 ```
 
@@ -60,6 +60,31 @@ The diagrams and screenshots in the README are generated:
 make diagrams   # docs/images/diagram-*.svg, dark and light
 make shots      # board screenshots and PNG logos, needs Google Chrome
 ```
+
+## CI and releases
+
+Every push and pull request runs lint, the tests on Linux and macOS with
+Python 3.9 and 3.13 in parallel, a build that installs the wheel, and, on pull
+requests, falsifiable on its own change with the receipt in the run's summary.
+Each job finishes in a minute or two.
+
+To release:
+
+```bash
+make bump VERSION=0.2.0            # every file that holds the version
+# add a "## [0.2.0] - <date>" section to CHANGELOG.md, merge to main
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The tag starts the release workflow. It checks that the tag matches every
+version and the changelog, runs the tests, builds, and creates the GitHub
+release with the wheel, the sdist and the changelog section as notes.
+
+Publishing to PyPI is off until the project is set up there. To switch it on:
+add a trusted publisher on pypi.org (this repository, workflow
+`release.yml`, environment `pypi`), create the `pypi` environment in the
+repository settings, and set the repository variable `PUBLISH_PYPI` to
+`true`. No token is stored anywhere.
 
 ## Commits
 

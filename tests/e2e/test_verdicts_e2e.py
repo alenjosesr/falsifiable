@@ -2,6 +2,9 @@
 
 import subprocess
 import sys
+from pathlib import Path
+
+import pytest
 
 from e2e.projects import CALC_BROKEN, CALC_FIXED, TEST_TOTAL, project
 from falsifiable import check, config, gitx, session
@@ -124,7 +127,7 @@ def test_src_layout_editable_install_imports_worktree(tmp_path):
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
     site = next(venv.glob("lib/python*/site-packages"))
-    dev_site = next(p for p in sys.path if p.endswith("site-packages"))
+    dev_site = str(Path(pytest.__file__).resolve().parent.parent)  # where pytest lives
     person = tmp_path / "repo"
     (site / "dev.pth").write_text(dev_site + "\n" + str(person / "src") + "\n")
     repo = project(

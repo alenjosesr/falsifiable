@@ -1,0 +1,81 @@
+name: Release
+
+# Push a tag like v0.1.0 and this builds, checks and publishes the release.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false # a release never restores a cache another run wrote
+      - name: The tag matches every version in the repository
+        env:
+          TAG: ${{ github.ref_name }}
+        run: uv run --frozen python scripts/release.py check "${TAG#v}"
+      - name: Tests, in parallel
+        run: uv run --frozen pytest -n auto
+      - run: uv build
+      - name: Release notes from the changelog
+        env:
+          TAG: ${{ github.ref_name }}
+        run: uv run --frozen python scripts/release.py notes "${TAG#v}" > dist/NOTES.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+
+  github-release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh release create "$TAG" --repo "$REPO" --title "falsifiable $TAG" \
+            --notes-file dist/NOTES.md --verify-tag dist/*.whl dist/*.tar.gz
+
+  # Publishing to PyPI uses trusted publishing: no token is stored anywhere. Switch it on
+  # once the project is set up on pypi.org, by setting the repository variable
+  # PUBLISH_PYPI to true (see CONTRIBUTING.md).
+  pypi:
+    needs: build
+    if: vars.PUBLISH_PYPI == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: pypi
+      url: https://pypi.org/project/falsifiable/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - run: rm dist/NOTES.md
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

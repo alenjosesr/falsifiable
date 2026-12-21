@@ -1,7 +1,7 @@
-.PHONY: test lint fmt e2e diagrams shots
+.PHONY: test lint fmt diagrams shots bump
 
 test:
-	uv run pytest
+	uv run pytest -n auto
 
 lint:
 	uv run ruff check .
@@ -16,3 +16,7 @@ diagrams:
 
 shots:
 	uv run python scripts/board_shots.py
+
+# make bump VERSION=0.2.0: the same version in every file that holds one
+bump:
+	uv run python scripts/release.py bump $(VERSION)
