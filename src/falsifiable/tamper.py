@@ -406,6 +406,19 @@ def checker_config(path: str, text: str | None):
 DISPLAY_KEYS = {"mode", "band", "nudge_on_no_tests", "cache_max_gb"}
 
 
+RANK = {"off": 0, "report": 1, "nudge": 2, "strict": 3}
+
+
+def _weaker(old, new) -> bool:
+    """A move to a weaker mode, or nudge_on_no_tests switched off, is never a fix."""
+    old = old if isinstance(old, dict) else {}
+    new = new if isinstance(new, dict) else {}
+    o, n = RANK.get(old.get("mode", "nudge"), 2), RANK.get(new.get("mode", "nudge"), 2)
+    return n < o or (
+        old.get("nudge_on_no_tests") is True and new.get("nudge_on_no_tests") is not True
+    )
+
+
 def _steering(cfg):
     if isinstance(cfg, dict):
         return {k: v for k, v in cfg.items() if k not in DISPLAY_KEYS}
@@ -503,7 +516,7 @@ def scan(root: Path, base: str, head: str, change, source_changed_for_tamper: bo
             _hooks(s, path, b_text, h_text)
         _runner_file(s, path, b_text, h_text)
         old_cfg, new_cfg = checker_config(path, b_text), checker_config(path, h_text)
-        if _steering(old_cfg) != _steering(new_cfg):
+        if _steering(old_cfg) != _steering(new_cfg) or _weaker(old_cfg, new_cfg):
             s.add(path, 1, "checker-config", "falsifiable's own settings changed in the change")
         elif old_cfg != new_cfg:
             s.add(path, 1, "checker-mode", "falsifiable's mode or display settings changed",

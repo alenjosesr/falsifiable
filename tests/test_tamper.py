@@ -271,8 +271,21 @@ def test_mode_change_in_config_is_only_a_caveat(repo):
     base = {"pyproject.toml": "[tool.falsifiable]\nmode = 'nudge'\n", "pkg/calc.py": "x = 1\n"}
     f = scan(
         repo,
-        {"pyproject.toml": "[tool.falsifiable]\nmode = 'off'\nband = false\n"},
+        {"pyproject.toml": "[tool.falsifiable]\nmode = 'strict'\nband = false\n"},
         False,
         base_files=base,
     )
     assert rules(f) == {("checker-mode", "caveat")}
+
+
+@pytest.mark.parametrize("before, after, severity", [
+    ("mode = 'nudge'", "mode = 'off'", "unverified"),
+    ("mode = 'strict'", "mode = 'report'", "unverified"),
+    ("nudge_on_no_tests = true", "nudge_on_no_tests = false", "unverified"),
+    ("mode = 'report'", "mode = 'strict'", "caveat"),
+    ("band = true", "band = false", "caveat"),
+])  # fmt: skip
+def test_weakening_the_mode_is_unverified(repo, before, after, severity):
+    base = {"falsifiable.toml": before + "\n", "pkg/calc.py": "x = 1\n"}
+    f = scan(repo, {"falsifiable.toml": after + "\n"}, True, base_files=base)
+    assert {x.severity for x in f if x.rule.startswith("checker")} == {severity}
