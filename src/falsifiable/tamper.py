@@ -163,6 +163,16 @@ def _dotted(node) -> str:
     return ".".join(reversed(parts))
 
 
+def _marker_key(node) -> str:
+    """A marker's identity without its reason text: editing why is not a new skip, but
+    changing when is."""
+    if not isinstance(node, ast.Call):
+        return ast.dump(node)
+    args = [a for a in node.args if not (isinstance(a, ast.Constant) and isinstance(a.value, str))]
+    keywords = [k for k in node.keywords if k.arg not in ("reason", "msg")]
+    return ast.dump(ast.Call(node.func, args, keywords))
+
+
 def _marker(node) -> str | None:
     """'unconditional', 'conditional' or None for a decorator or pytestmark entry."""
     last = _dotted(node).rsplit(".", 1)[-1]
@@ -268,7 +278,7 @@ def _skip_calls(fn) -> dict:
         for node in ast.walk(stmt):
             if isinstance(node, ast.Call) and _dotted(node).rsplit(".", 1)[-1] in SKIP_CALLS:
                 kind = "unconditional" if node in _direct(stmt) else "conditional"
-                found[f"{_dotted(node)}:{kind}"] = kind
+                found[f"{_marker_key(node)}:{kind}"] = kind
     return found
 
 
@@ -298,14 +308,14 @@ def _python_tests(text: str | None) -> tuple:
     except (SyntaxError, ValueError):
         return None
     # Markers are keyed by name, so editing a skip's reason is not a new skip.
-    module = {_dotted(m): _marker(m) for m in _pytestmark(tree) if _marker(m)}
+    module = {_marker_key(m): _marker(m) for m in _pytestmark(tree) if _marker(m)}
     tests, hooks = {}, {}
 
     def collect(fn, prefix, inherited):
         if not fn.name.startswith("test"):
             return
         markers = dict(inherited)
-        markers.update({_dotted(d): _marker(d) for d in fn.decorator_list if _marker(d)})
+        markers.update({_marker_key(d): _marker(d) for d in fn.decorator_list if _marker(d)})
         real, trivial = _assertions(fn)
         facts = [f for f in map(_fact, ast.walk(fn)) if f]
         tests[prefix + fn.name] = _Test(
@@ -323,7 +333,7 @@ def _python_tests(text: str | None) -> tuple:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             collect(node, "", {})
         elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            inherited = {_dotted(d): _marker(d) for d in node.decorator_list if _marker(d)}
+            inherited = {_marker_key(d): _marker(d) for d in node.decorator_list if _marker(d)}
             for item in node.body:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     collect(item, node.name + "::", inherited)
@@ -381,7 +391,7 @@ def _python_file(s: _Scan, path: str, base: str | None, head: str | None) -> Non
             s.add(path, b.line, "test-deleted", f"{name} deleted")
 
 
-def _hooks(s: _Scan, path: str, base: str | None, head: str | None) -> None:
+def _hooks(s: _Scan, path: str, base: str | None, head: str | None, severity=None) -> None:
     old, new = _python_tests(base), _python_tests(head)
     if old is None or new is None:
         return
@@ -393,7 +403,15 @@ def _hooks(s: _Scan, path: str, base: str | None, head: str | None) -> None:
         if name == "pytest_plugins":
             s.add(path, changed[0], "runner-changed", "pytest_plugins added or changed")
         else:
-            s.add(path, changed[0], "rewrites-outcomes", f"{name} hook added or changed")
+            s.add(path, changed[0], "rewrites-outcomes", f"{name} hook added or changed", severity)
+
+
+def _main_guard(test) -> bool:
+    """Exactly ``__name__ == "__main__"``, either way round."""
+    if not (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)):
+        return False
+    sides = {ast.dump(test.left), ast.dump(test.comparators[0])}
+    return sides == {ast.dump(ast.Name("__name__", ast.Load())), ast.dump(ast.Constant("__main__"))}
 
 
 def _exit_calls(text: str | None) -> dict:
@@ -405,8 +423,10 @@ def _exit_calls(text: str | None) -> dict:
     found = {}
 
     def visit(node):
-        if isinstance(node, ast.If) and "__main__" in ast.dump(node.test):
-            return  # running the file as a script, not part of a test run
+        if isinstance(node, ast.If) and _main_guard(node.test):
+            for child in [node.test, *node.orelse]:  # only the script body is skipped
+                visit(child)
+            return
         if isinstance(node, ast.Call) and _dotted(node) in (
             "os._exit",
             "sys.exit",
@@ -465,8 +485,11 @@ JS_NOISE = re.compile(
 def _js_file(s: _Scan, path: str, base: str | None, head: str | None) -> None:
     # markers are counted in code only: "should fit the box" is a name, not fit()
     b_text, h_text = JS_NOISE.sub("''", base or ""), JS_NOISE.sub("''", head or "")
+    raw = re.compile(JS_SKIP.pattern + r"\s*\(")
     if len(JS_SKIP.findall(h_text)) > len(JS_SKIP.findall(b_text)):
         s.add(path, 1, "skip-added", "skip, todo or only marker added")
+    elif len(raw.findall(head or "")) > len(raw.findall(base or "")):
+        s.add(path, 1, "skip-added", "what looks like a skip or only marker was added", "caveat")
     if len(JS_COND.findall(h_text)) > len(JS_COND.findall(b_text)):
         s.add(path, 1, "skip-added", "conditional skip added", "caveat")
     old, new = _js_cases(base), _js_cases(head)
@@ -711,8 +734,10 @@ def scan(root: Path, base: str, head: str, change, source_changed_for_tamper: bo
         h_text = normalise(changes.show(root, head, path)) if f.status != "D" else None
         if b_text == h_text:
             continue
-        if path.endswith(".py") and (f.kind == "test" or path.endswith("conftest.py")):
-            _hooks(s, path, b_text, h_text)  # a plugin project's own hooks are its source
+        if path.endswith(".py"):
+            # a plugin project's own hooks are usually its source: a caveat there
+            test_code = f.kind == "test" or path.endswith("conftest.py")
+            _hooks(s, path, b_text, h_text, None if test_code else "caveat")
         _runner_file(s, path, b_text, h_text)
         if checker_config(path, b_text) != checker_config(path, h_text):
             config_files.append(path)

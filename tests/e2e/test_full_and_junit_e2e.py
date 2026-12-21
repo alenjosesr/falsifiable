@@ -89,3 +89,12 @@ def test_junit_without_a_report_couldnt_check(tmp_path):
     report = check.run(repo.root, base_ref="HEAD")
     assert report.verdict == v.COULDNT
     assert "JUnit" in " ".join(report.packages[0].reasons)
+
+
+def test_full_catches_a_test_module_that_no_longer_imports(tmp_path):
+    calc = CALC_FIXED + "\n\ndef mean(xs):\n    return total(xs) / len(xs)\n"
+    test_mean = "from calc import mean\n\n\ndef test_mean():\n    assert mean([2, 4]) == 3\n"
+    repo = project(tmp_path / "p", {"calc.py": calc, "tests/test_mean.py": test_mean})
+    repo.write("calc.py", CALC_FIXED)
+    report = run(repo, full=True)
+    assert report.verdict == v.BREAKS, report.to_json()

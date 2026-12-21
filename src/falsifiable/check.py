@@ -497,10 +497,10 @@ class _Check:
             if passed:
                 second = self._run(base_tree.path, pkg, pcfg, bp, rel, "plain-base-rerun", ini)
             for t in wanted:
-                o = _outcomes(first, set()).get(t.id)
+                o = _plain_outcome(first, t.id)
                 t.plain_base = o
                 if o is not None and o.passed and second is not None:
-                    again = _outcomes(second, set()).get(t.id)
+                    again = _plain_outcome(second, t.id)
                     if again is None or not again.passed:
                         t.flaky = True
         finally:
@@ -524,12 +524,15 @@ class _Check:
                 tid: o for tid, o in _outcomes(res, set()).items()
                 if o.failed and _join(pkg.path, tid.split("::")[0]) not in touched
             }  # fmt: skip
+            for path in _collect_errors(res):  # a module that no longer imports
+                if path and _join(pkg.path, path) not in touched:
+                    red[path] = _collection(res, path)
             if not red:
                 return
             files = sorted({_join(pkg.path, tid.split("::")[0]) for tid in red})
-            again = _outcomes(
-                self._run(head_tree.path, pkg, pcfg, python, files, "suite-rerun", ini), set()
-            )
+            rerun = self._run(head_tree.path, pkg, pcfg, python, files, "suite-rerun", ini)
+            again = _outcomes(rerun, set())
+            again.update({p: _collection(rerun, p) for p in _collect_errors(rerun) if p})
             ctx = self._kind_context(run_set)
             cases = []
             for tid, o in sorted(red.items()):
@@ -747,6 +750,20 @@ class _Check:
 
 
 # --- helpers --------------------------------------------------------------------------
+
+
+def _plain_outcome(res, tid: str) -> c.Outcome | None:
+    """A test's outcome, or for a whole module that failed to load on head (an id with
+    no ``::``), whether every test in it passed."""
+    outs = _outcomes(res, set())
+    if "::" in tid or tid in outs:
+        return outs.get(tid)
+    if tid in _collect_errors(res):
+        return _collection(res, tid)
+    in_file = [o for t, o in outs.items() if t.split("::")[0] == tid]
+    if in_file and not any(o.failed for o in in_file):
+        return c.Outcome("passed", "call")
+    return None
 
 
 def _junit_outcome(case) -> c.Outcome | None:
