@@ -148,7 +148,7 @@ def pr_safe(md: str) -> str:
     for i, part in enumerate(parts):
         if i % 2 == 0:
             part = part.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            part = part.replace("](", "]\\(")
+            part = part.replace("[", "\\[").replace("]", "\\]")  # no links, images or refs
         out.append(part.replace("@", "@\u200b"))
     return "".join(out)
 

@@ -87,3 +87,10 @@ def test_rerun_finds_new_and_edited_test_functions():
         n for n, src in rerun.test_functions(new).items() if rerun.test_functions(old).get(n) != src
     }
     assert changed == {"test_b", "TestC::test_d"}
+
+
+def test_rerun_sees_a_test_changed_only_in_its_parametrize_table():
+    rerun = load_rerun()
+    old = "import pytest\n\n@pytest.mark.parametrize('a', [1])\ndef test_a(a):\n    assert a\n"
+    new = old.replace("[1]", "[1, 10**400]")
+    assert rerun.test_functions(old)["test_a"] != rerun.test_functions(new)["test_a"]

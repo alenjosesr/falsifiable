@@ -118,11 +118,32 @@ def apply_files(paths: RepoPaths, tree: Tree, head_commit: str, files: list) -> 
 
 
 def _scm_version_files(root: Path) -> list:
+    """Version files that setuptools-scm, hatch-vcs or pdm write at install time. They are
+    ignored, so the worktrees lack them, and the package can't import without them."""
     try:
-        scm = read_toml(root / "pyproject.toml").get("tool", {}).get("setuptools_scm", {})
+        tool = read_toml(root / "pyproject.toml").get("tool", {})
     except (OSError, ValueError):
         return []
-    return [v for v in (scm.get("version_file"), scm.get("write_to")) if isinstance(v, str)]
+
+    def get(*keys):
+        node = tool
+        for key in keys:
+            node = node.get(key, {}) if isinstance(node, dict) else {}
+        return node
+
+    scm = get("setuptools_scm")
+    found = [
+        scm.get("version_file") if isinstance(scm, dict) else None,
+        scm.get("write_to") if isinstance(scm, dict) else None,
+        get("hatch", "build", "hooks", "vcs", "version-file"),
+        get("hatch", "build", "targets", "wheel", "hooks", "vcs", "version-file"),
+        get("pdm", "version", "write_to"),
+    ]
+    paths = [v for v in found if isinstance(v, str) and v]
+    pdm = get("pdm", "version", "write_to")
+    if isinstance(pdm, str) and pdm:
+        paths.append(f"src/{pdm}")  # pdm writes relative to the package folder
+    return paths
 
 
 def overlay(person_root: Path, tree: Tree, patterns: list) -> list:

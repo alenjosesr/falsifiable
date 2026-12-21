@@ -101,4 +101,12 @@ def test_receipt_drops_control_characters_and_live_images():
     )
     md = receipt.pr_safe(receipt.render_markdown(report(verdict=v.NOT_PROVEN, packages=[pkg])))
     assert "\x1b" not in md and "\x07" not in md
-    assert "![](" not in outside_code(md) and "](https://" not in outside_code(md)
+    assert not re.search(r"(?<!\\)\]\(", outside_code(md))  # every link bracket escaped
+
+
+def test_receipt_neutralises_reference_links():
+    pkg = check.PackageReport(
+        ".", "pytest", v.NOT_PROVEN, ["[click][1]", "[1]: https://evil.example"], []
+    )
+    md = receipt.pr_safe(receipt.render_markdown(report(verdict=v.NOT_PROVEN, packages=[pkg])))
+    assert "[click][1]" not in outside_code(md) and "[1]:" not in outside_code(md)

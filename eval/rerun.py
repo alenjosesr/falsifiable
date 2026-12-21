@@ -67,7 +67,9 @@ def test_functions(text: str) -> dict:
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(
                 "test"
             ):
-                out[prefix + node.name] = ast.get_source_segment(text, node) or node.name
+                start = min([node.lineno] + [d.lineno for d in node.decorator_list])
+                lines = text.splitlines()[start - 1 : node.end_lineno]  # decorators included
+                out[prefix + node.name] = "\n".join(lines)
 
     visit(tree.body, "")
     return out

@@ -142,3 +142,22 @@ def test_evict_removes_old_base_environments(repo):
     os.utime(venv, (old, old))
     worktrees.evict(paths, max_gb=5)
     assert not venv.exists()
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        '[tool.hatch]\nbuild.hooks.vcs.version-file = "pkg/_version.py"\n',
+        '[tool.pdm.version]\nsource = "scm"\nwrite_to = "pkg/_version.py"\n',
+        '[tool.setuptools_scm]\nversion_file = "pkg/_version.py"\n',
+    ],
+)
+def test_generated_version_files_reach_the_trees(repo, table):
+    repo.write(".gitignore", "pkg/_version.py\n")
+    repo.write("pyproject.toml", "[project]\nname = 'pkg'\n" + table)
+    paths, base = _setup(repo)
+    (repo.root / "pkg").mkdir(exist_ok=True)
+    (repo.root / "pkg" / "_version.py").write_text("version = '1.0'\n")
+    t = worktrees.acquire(paths, base, "head")
+    worktrees.overlay(repo.root, t, [])
+    assert (t.path / "pkg" / "_version.py").read_text() == "version = '1.0'\n"
