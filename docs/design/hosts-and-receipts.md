@@ -273,6 +273,7 @@ mode = "nudge"              # off, report, nudge, strict
 runner = "auto"             # auto, pytest, vitest, jest
 python = ""                 # interpreter for the tests; else VIRTUAL_ENV, then .venv/ or venv/ (6.5)
 test_command = ""           # prefix that falsifiable appends its arguments to, e.g. "uv run --frozen --offline"
+junit_command = ""          # any other runner: a command that writes JUnit XML to {junit}; the whole suite runs on both sides (0.1)
 build_command = ""          # rebuilds generated files in each worktree (6.5)
 install_command = ""        # installs the base's dependencies into a separate environment (6.5.1)
 base_python = ""            # an existing interpreter with the base's dependencies (6.5.1)

@@ -72,17 +72,20 @@ old code: if they still pass, they don't test the change.
 
 | Project | What it does | Gap falsifiable fills |
 |---|---|---|
-| Probity (nizos/probity, about 260 stars), formerly TDD Guard (about 2,400 stars) | Checks every file write and shell command and blocks production code until a failing test has been seen in the session; some rules are judged by a model. Claude Code, Codex, Copilot CLI | Enforces a TDD *process* on every write; it does not prove the finished change, and it blocks hard in code with few tests |
+| Probity (nizos/probity, about 260 stars), formerly TDD Guard (about 2,400 stars) | Checks every file write and shell command and blocks production code until a failing test has been seen in the session; the TDD rule is judged by a model reading the transcript, by default. Never runs tests. Claude Code, Codex, Copilot CLI | Enforces a TDD *process* on every write; it does not prove the finished change, and it blocks hard in code with few tests |
 | Superpowers' `verification-before-completion` skill (obra/superpowers, about 341k stars) | Tells the agent not to claim success without fresh evidence | Instructions only; nothing checks that the agent followed them |
 | Claude Code's built-in `/verify` | Runs the app to confirm a change works, when asked | Model-driven and Claude Code only; no repeatable before-and-after proof |
-| TruthGuard | Hooks that check exit codes, phantom edits and dangerous commands | Checks that commands ran, not that tests prove the change |
-| redgreen (GitHub Action) | The same red-then-green check, per pull request | Runs in CI after the PR is opened; the agent never sees it while working |
-| agent-roast | Stop hook that catches weakened tests and CI gates | Catches tampering, but not tests that never tested the change |
+| TruthGuard | Hooks that check exit codes, phantom edits and dangerous commands, and run the suite on head before a commit | Checks that commands ran and tests pass, not that tests prove the change |
+| redgreen (GitHub Action) | The same red-then-green check on the whole suite, any runner through JUnit XML, with flaky retries | Runs in CI after the PR is opened; the agent never sees it while working; no tampering check |
+| agent-roast (Nari-Ab/agent-roast) | Static diff rules for weakened tests, lenient CI gates, self-mocking tests and skips, as a Stop hook in eight agents, a pre-commit hook and a PR Action | Never runs anything, so it can't see a test that passes on the old code |
 | Veris, windtunnel, echoproof | Behavioural diffs between two versions | Early projects; general behaviour diffs, not a proof verdict |
 
 The idea is not new. What is missing is a fast, local, deterministic check
-that runs **inside the agent's loop**, works the same in the three main agent
-tools, and leaves a receipt a reviewer can trust. Most projects above have
+that runs **inside the agent's loop**, runs the tests on both sides rather
+than reading the diff or the transcript, and leaves a receipt a reviewer can
+trust. A code-level comparison (2026-12-21) found no Claude Code or Codex
+plugin that does this; the closest, redgreen, runs only in CI, and
+agent-roast, whose weakening rules informed 6.4, never runs a test. Most projects above have
 very few users, which means either an open gap or weak demand. Section 13
 tests demand before the build gets large.
 
@@ -94,7 +97,7 @@ The difference is what each one checks:
 | | Probity | falsifiable |
 |---|---|---|
 | Checks | The process: a failing test before code, on every write | The result: the finished change, once, when the agent says it is done |
-| Decided by | Patterns, and a model for some rules | Running the project's tests only |
+| Decided by | A model reading the transcript, for the TDD rule | Running the project's tests only |
 | Workflow | The agent must work test-first | Any workflow, including tests written after the code |
 | Code with few tests | Blocks most edits | Reports "no tests" and lets the agent stop |
 | Output | A block message to the agent | A receipt a reviewer can paste into a pull request, and a CI check |
@@ -119,6 +122,15 @@ The first release proves **bug fixes and features with tests** in **Python
 makes no network calls of its own (an `install_command` the person sets
 may) and no model calls, and defaults to a mode that sends the agent
 back once and never blocks the person.
+
+**Amended for 0.1 (2026-12-21).** 0.1 ships the Claude Code adapter only,
+with Codex and Cursor in 0.2. Python (pytest) gets the full per-test
+procedure; every other runner, Vitest and Jest included, is checked through
+its JUnit XML report (`junit_command`): the whole suite on both sides, a
+`<failure>` on the base counted as a proof and an `<error>` as couldn't
+check. Dedicated Vitest and Jest runners, touched tests only, arrive in 0.2.
+`--full` adds the rest of a pytest suite on the head, to catch a change that
+breaks a test it didn't touch.
 
 ## 4. Goals and non-goals
 

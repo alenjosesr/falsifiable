@@ -24,3 +24,10 @@ All notable changes to this project are listed here. The format follows
 - A separate base environment for dependency changes (`install_command`,
   `--install-base`, `--base-python`).
 - The evaluation harness for real pull requests.
+- `junit_command`: any runner that writes JUnit XML (Node, Vitest, Jest, Go and
+  others) is checked on the whole suite, before and after the change.
+- `falsifiable check --full`: the rest of a pytest suite runs on head too, so a
+  change that breaks a test it didn't touch is **breaks tests**.
+- Tampering rules for weakened assertions (`==` to `>=`, `assertEqual` to
+  `assertTrue`, `toBe` to `toBeDefined`, broadened `raises` and `toThrow`),
+  `node:assert`, CI that ignores failures, and coverage pragmas.

@@ -41,8 +41,8 @@ check, its verdict, and the tests that prove nothing.*
 |---|---|
 | **Tests that pass either way.** The agent adds a test that was already green before its change, so it checks nothing about the fix. | Runs it on the old code too. Green on both sides is **not proven**, and the agent is sent back once to write a test that fails there. |
 | **"All tests pass" without running them.** The claim at the end of the turn is a sentence, not evidence. | Runs the touched tests itself, outside the agent, and writes a receipt with both results. |
-| **Weakened tests.** A skip marker, an edited expected value, a deleted test, `--deselect` in the config. | A tampering check compares every touched test file and runner config with the base: weakening is **unverified**, whatever the runs say. |
-| **Broken neighbours.** The fix makes its own test green and breaks another one, or a shared fixture. | Every touched test that passed before and fails now is **breaks tests**, including tests that only fail through a helper the change broke. |
+| **Weakened tests.** A skip marker, `== 3` turned into `>= 3`, `toBe(3)` into `toBeDefined()`, every assertion removed, `--deselect` or `\|\| true` in CI, a lower coverage bar. | A tampering check compares every touched test file and runner config with the base. These are **unverified**, whatever the runs say. Edited expected values and deleted tests are often part of an honest fix, so next to a source change they are flagged on the receipt for a person to look at. |
+| **Broken neighbours.** The fix makes its own test green and breaks another one, or a shared fixture. | Every touched test that passed before and fails now is **breaks tests**, including tests that only fail through a helper the change broke. With `--full`, the rest of the suite runs too. |
 | **Review by hand.** The reviewer re-reads every test to decide whether to trust it. | The receipt goes into the pull request: which tests failed before the change, which pass after, and what was not run. |
 
 ## How it works
@@ -110,7 +110,7 @@ the rest of your suite.
 | **not proven** | The touched tests pass with and without the change | once |
 | **breaks tests** | A test that passed before the change fails after it | once |
 | **tests failing** | A test the agent added or edited fails | once |
-| **unverified** | A test was skipped, weakened, deleted or excluded | once |
+| **unverified** | A test was skipped, weakened, emptied or excluded, or CI was told to ignore failures | once |
 | **refactor, behaviour kept** | A declared refactor kept every touched test green | no |
 | **tests only** | Only tests changed, and they pass | no |
 | **no tests** | Source changed and no test was touched | no (opt in with `nudge_on_no_tests`) |
@@ -161,8 +161,12 @@ would send an agent back:
 ```yaml
 - uses: actions/checkout@v4
   with: { fetch-depth: 0 }
-- run: uvx --from git+https://github.com/alenjosesr/falsifiable falsifiable check --base origin/${{ github.base_ref }} --strict
+- run: uvx --from git+https://github.com/alenjosesr/falsifiable falsifiable check --base origin/${{ github.base_ref }} --strict --full
 ```
+
+`--full` also runs the rest of the suite on the head, so a test the change
+broke anywhere is **breaks tests**; failures the base already had are left
+out. It is the right default for CI, where minutes are cheap.
 
 Add `--install-base` when the change bumps dependencies: the base then runs on
 its own versions, installed with your `install_command` (or `uv sync --frozen`
@@ -180,7 +184,7 @@ when there is a `uv.lock`) into a separate environment.
 
 | On the command line | What it does |
 |---|---|
-| `falsifiable check [--base REF] [--strict] [--json]` | Check the working tree against a base (default: the merge base with the default branch) |
+| `falsifiable check [--base REF] [--strict] [--json] [--full]` | Check the working tree against a base (default: the merge base with the default branch) |
 | `falsifiable check --install-base` / `--base-python PATH` | Give the base run the base's own dependencies, in a separate environment |
 | `falsifiable receipt [--pr]` | Print the latest receipt; `--pr` makes it safe to paste |
 | `falsifiable board [--all] [--no-open]` | The board for this repository, or every repository on this machine |
@@ -203,6 +207,7 @@ A package's own config wins over the repository root's.
 mode = "nudge"              # off, report, nudge, strict
 python = ""                 # interpreter for the tests; else $VIRTUAL_ENV, .venv/, venv/
 test_command = ""           # a prefix for the run, e.g. "uv run --frozen --offline"
+junit_command = ""          # any other runner: a command that writes JUnit XML to {junit}
 build_command = ""          # rebuilds generated files (protobuf, Cython) in each tree
 install_command = ""        # installs the base's dependencies into a separate environment
 base_python = ""            # an interpreter that already has the base's dependencies
@@ -217,13 +222,36 @@ Settings are read from git, never from an ignored file, and a change to the
 settings inside the change being checked is itself a finding: an agent can't
 make its own check pass by editing the config.
 
+### Any language, through JUnit XML
+
+pytest gets the full treatment: only the touched tests run, and every
+failure is classified. For any other runner that writes JUnit XML, set
+`junit_command` and the whole suite runs on both sides instead:
+
+| Runner | `junit_command` |
+|---|---|
+| Node's built-in runner | `node --test --test-reporter=junit --test-reporter-destination={junit}` |
+| Vitest | `npx vitest run --reporter=junit --outputFile={junit}` |
+| Jest, with `jest-junit` | `JEST_JUNIT_OUTPUT_FILE={junit} npx jest --ci --reporters=jest-junit` |
+| Go, with `gotestsum` | `gotestsum --junitfile {junit} ./...` |
+
+`{junit}` is a file or a folder of files. A test that fails an assertion
+before the change and passes after it is **proven**. A test that errors
+before the change, for example because the old code doesn't compile against
+the new test, is **couldn't check**, never a proof. Deciding tests are rerun
+on both sides, and a run of the plain base tells a new failing test
+(**tests failing**) from one that was already red. The command runs through
+`/bin/sh` in the package folder, so put the settings in `package.json` under
+`"falsifiable"` or in `falsifiable.toml`.
+
 ## How it compares
 
 | | What it checks | When | falsifiable's difference |
 |---|---|---|---|
-| [Probity](https://github.com/nizos/probity) (formerly TDD Guard) | The *process*: a failing test before code, on every write | Every edit | falsifiable checks the *result*, once per turn, however the code was written. The two can run together. |
+| [Probity](https://github.com/nizos/probity) (formerly TDD Guard) | The *process*: a model judges every write against the session so far, and blocks code before a failing test | Every edit | falsifiable checks the *result* by running it, once per turn, however the code was written, with no model and nothing sent anywhere. The two can run together. |
+| [agent-roast](https://github.com/Nari-Ab/agent-roast) | Weakened tests and CI gates, from the diff, in many agents | At the end of a turn, or in CI | It never runs anything, so a new test that passes on the old code looks fine to it. falsifiable runs both sides and has a tampering check of its own. |
+| [redgreen](https://github.com/dhitalkamal/redgreen) | Red before, green after, on the whole suite, any runner | In CI, after the PR is open | falsifiable runs while the agent can still fix it, catches weakened tests, and tells a real failure from a missing import. `--full` and `junit_command` give it the whole suite and any runner too. |
 | [Superpowers](https://github.com/obra/superpowers)' verification skill | Tells the agent to show fresh evidence | When the agent remembers | falsifiable produces the evidence itself, outside the agent. |
-| [redgreen](https://github.com/dhitalkamal/redgreen) | The same red-then-green idea, per pull request | In CI, after the PR is open | falsifiable runs while the agent can still fix it, and in CI too. |
 | Mutation testing | Whether tests catch injected bugs in the changed lines | Minutes per run | The strongest signal, and too slow for every turn; a `--deep` mode is on the roadmap. |
 
 ## Security and privacy
@@ -256,14 +284,20 @@ Each of these is answered with **couldn't check** and the reason, never a
 guess: submodules, Git LFS objects that aren't local, partial, sparse and
 shallow clones (shallow works with an explicit `--base`), bare repositories,
 read-only git folders, test IDs built from absolute paths, and Windows for
-the hooks. In 0.1 the runner is pytest; a Vitest or Jest package gets
-**couldn't check** until 0.2.
+the hooks. A Vitest or Jest package without `junit_command` gets
+**couldn't check** until their own runners arrive in 0.2.
 
 ## FAQ
 
-**Does it run my whole test suite?** No. Only the test files the change
-touched, plus the existing tests of the changed files when you declare a
-refactor. The receipt always says so.
+**Does it run my whole test suite?** Not by default: with pytest, only the
+test files the change touched, plus the existing tests of the changed files
+when you declare a refactor. `--full` adds the rest of the suite on the head,
+and `junit_command` always runs the whole suite. The receipt always says
+which.
+
+**Does it work with JavaScript, Go or Java?** Yes, through `junit_command`
+(see [Any language](#any-language-through-junit-xml)). The tampering check
+reads Jest, Vitest and `node:assert` tests, and CI files for any language.
 
 **My change is a refactor. Will it nag?** Green on both is exactly right for
 a refactor. Declare it with `falsifiable declare refactor "why"` and the
@@ -284,12 +318,14 @@ Codex adapter and Cursor follow; the engine already has everything they need.
 
 ## Roadmap
 
-- **0.1** (this release): the engine and CLI for pytest, the Claude Code
-  plugin, receipts, the board, the evaluation harness.
-- **0.2:** Vitest and Jest; the Codex and Cursor adapters; Node workspace
-  re-linking; the Claude Code band; the GitHub Action with a PR comment.
-- **Later:** Go and Rust; a `--deep` mutation mode on changed lines;
-  before-and-after runs for eval suites.
+- **0.1** (this release): the engine and CLI for pytest, any other runner
+  through JUnit XML, `--full`, the Claude Code plugin, receipts, the board,
+  the evaluation harness.
+- **0.2:** Vitest and Jest runners that run only the touched tests and
+  classify failures; the Codex and Cursor adapters; the Claude Code band;
+  the GitHub Action with a PR comment.
+- **Later:** a `--deep` mutation mode on changed lines; before-and-after
+  runs for eval suites.
 
 The design, with every decision and the review history, is in
 [ADR 0001](docs/adr/0001-falsifiable.md) and [docs/design](docs/design/).
