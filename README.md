@@ -299,7 +299,8 @@ on both sides, and a run of the plain base tells a new failing test
   would. They expire after 7 days.
 - **Not tamper-proof.** An agent with a shell can edit receipts or switch
   falsifiable off from the shell; that switch is recorded in the next
-  receipt. The trusted version is a CI run from your default branch's
+  receipt. It can also pass the band's hidden flag, which records the switch
+  as yours. The trusted version is a CI run from your default branch's
   configuration.
 
 See [SECURITY.md](SECURITY.md) to report a vulnerability.

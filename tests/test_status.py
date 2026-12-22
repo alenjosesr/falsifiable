@@ -97,3 +97,6 @@ def test_cli_trust_from_the_band_is_recorded_as_the_person(paths):
     assert cli.main(["trust", "--band"]) == 0
     trusted = json.loads(session._trust_file().read_text())
     assert trusted[str(paths.toplevel.resolve())]["how"] == "person"
+    assert cli.main(["trust"]) == 0
+    trusted = json.loads(session._trust_file().read_text())
+    assert trusted[str(paths.toplevel.resolve())]["how"] == "shell"
