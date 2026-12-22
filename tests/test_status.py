@@ -85,3 +85,15 @@ def test_cli_mode_session_switches_only_that_session(paths):
     assert session.load(paths, "s2").mode is None
     assert session.load(paths, "s1").switches[-1]["by"] == "shell"
     assert cli.main(["mode", "off", "--session", "missing"]) == 1
+
+
+def test_cli_mode_from_the_band_is_recorded_as_the_person(paths):
+    session.save(paths, session.Session("s1"))
+    assert cli.main(["mode", "off", "--session", "s1", "--band"]) == 0
+    assert session.load(paths, "s1").switches[-1]["by"] == "person"
+
+
+def test_cli_trust_from_the_band_is_recorded_as_the_person(paths):
+    assert cli.main(["trust", "--band"]) == 0
+    trusted = json.loads(session._trust_file().read_text())
+    assert trusted[str(paths.toplevel.resolve())]["how"] == "person"
