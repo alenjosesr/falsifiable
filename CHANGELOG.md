@@ -4,6 +4,14 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- A mode switch or Trust made with the band's buttons was recorded as "from
+  the shell". It is now recorded as by the person, so receipts and
+  `falsifiable stats` no longer count your own clicks as shell switches.
+
 ## [0.1.1] - 2026-12-22
 
 ### Fixed

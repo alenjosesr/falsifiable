@@ -136,7 +136,9 @@ One command does it, the same way in every host:
   `/ponytail off`. The agent can't send a prompt, so it can't use this path.
   An agent with a shell could still run `falsifiable mode off`. That is
   allowed (section 11), but it is recorded as "switched off from the shell",
-  and the next receipt and the board (section 9.1) say so. The plugin's
+  and the next receipt and the board (section 9.1) say so. The exception is
+  `--band`, which the band's buttons pass so a click counts as the person's:
+  an agent that reads the source could pass it too. The plugin's
   skill text doesn't mention `falsifiable mode`, so the agent isn't shown
   the way out.
 - **Every switch is in the receipt.** A receipt written after the mode

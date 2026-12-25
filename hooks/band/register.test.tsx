@@ -65,7 +65,7 @@ test('Mode switches this session to the next mode', async ($, on) => {
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   await ui.press({ key: 'mode' })
-  expect(ran).toContainEqual(['mode', 'report', '--session', 's1'])
+  expect(ran).toContainEqual(['mode', 'report', '--session', 's1', '--band'])
   await ui.unmount()
 })
 
@@ -77,7 +77,7 @@ test('an untrusted repository offers Trust', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /not trusted/ })).toBeDefined()
   await ui.press({ key: 'trust' })
-  expect(ran).toContainEqual(['trust'])
+  expect(ran).toContainEqual(['trust', '--band'])
   await ui.unmount()
 })
 

@@ -49,12 +49,15 @@ def _parser() -> argparse.ArgumentParser:
     m.add_argument("mode", nargs="?", choices=MODES)
     m.add_argument("--project", action="store_true", help="change the repository's default")
     m.add_argument("--session", help="switch this session rather than the newest one")
+    # Passed only by the band's buttons, so it isn't listed in the help.
+    m.add_argument("--band", action="store_true", help=argparse.SUPPRESS)
 
     d = sub.add_parser("declare", help="declare the change a refactor")
     d.add_argument("what", choices=["refactor"])
     d.add_argument("reason")
 
-    sub.add_parser("trust", help="allow falsifiable to run tests in this repository")
+    tr = sub.add_parser("trust", help="allow falsifiable to run tests in this repository")
+    tr.add_argument("--band", action="store_true", help=argparse.SUPPRESS)
 
     h = sub.add_parser("hook", help=argparse.SUPPRESS)
     h.add_argument("event", choices=["session-start", "prompt", "stop", "session-end"])
@@ -158,9 +161,11 @@ def cmd_mode(args) -> int:
         print("falsifiable: no agent session in this repository; use --project", file=sys.stderr)
         return 1
     s.mode = None if args.mode == "on" else args.mode
-    s.switches.append({"mode": s.mode or default, "at": time.time(), "by": "shell"})
+    by = "person" if args.band else "shell"
+    s.switches.append({"mode": s.mode or default, "at": time.time(), "by": by})
     session.save(paths, s)
-    print(f"falsifiable: {s.mode or default} for this session (recorded as from the shell)")
+    note = "" if args.band else " (recorded as from the shell)"
+    print(f"falsifiable: {s.mode or default} for this session{note}")
     return 0
 
 
@@ -207,7 +212,7 @@ def cmd_declare(args) -> int:
 
 def cmd_trust(args) -> int:
     paths = _paths()
-    session.trust(paths.toplevel, "shell")
+    session.trust(paths.toplevel, "person" if args.band else "shell")
     print(f"falsifiable: trusted {paths.toplevel}; its tests will run with your permissions")
     return 0
 

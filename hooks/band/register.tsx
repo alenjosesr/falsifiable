@@ -61,9 +61,9 @@ export const register: Register = on => {
     const below = await next(e)
 
     const sid = await $.session.id()
-    const mode = () => say($, ['mode', NEXT_MODE[s.mode] ?? 'nudge', '--session', sid], 'falsifiable: mode not changed')
+    const mode = () => say($, ['mode', NEXT_MODE[s.mode] ?? 'nudge', '--session', sid, '--band'], 'falsifiable: mode not changed')
     const board = () => say($, ['board'], 'falsifiable: could not open the board')
-    const trust = () => say($, ['trust'], 'falsifiable: could not trust this repository')
+    const trust = () => say($, ['trust', '--band'], 'falsifiable: could not trust this repository')
     const receipt = async (press: { surface: Parameters<EngineInterface['ui']['copy']>[0]['surface'] }) => {
       const ran = await cli($, ['receipt', '--pr']).catch(() => undefined)
       if (ran?.exitCode !== 0) return $.ui.toast('falsifiable: no receipt yet')
